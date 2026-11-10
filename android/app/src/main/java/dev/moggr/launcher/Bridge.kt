@@ -77,6 +77,12 @@ class Bridge(private val ctx: Context) {
         vm.defaultVibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
     }
 
+    /** The web shell pauses the "Zoro" listener while a voice turn uses the mic. */
+    @JavascriptInterface
+    fun listen(on: Boolean) {
+        if (trusted) WakeWordService.requestListening(ctx, on)
+    }
+
     fun invalidateApps() { appsCache = null }
 
     private fun iconDataUrl(pm: PackageManager, pkg: String): String = runCatching {

@@ -29,7 +29,7 @@ export function mount(el) {
     mark.classList.toggle("listening", v === "listening");
     mark.classList.toggle("speaking", v === "speaking");
     status.textContent = { listening: "Listening…", thinking: "Thinking…", speaking: "Speaking — tap to stop" }[v]
-      || (s.busy ? "Thinking…" : "Tap me to talk");
+      || (s.busy ? "Thinking…" : "Say “Hey Zoro” or tap me");
     list.replaceChildren(...(s.transcript.length
       ? s.transcript.map((m) => h("div", { className: `msg ${m.role}`, textContent: m.text }))
       : [h("div", { className: "z-empty" },

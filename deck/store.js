@@ -78,7 +78,14 @@ export function progressMs() {
 }
 
 /** Voice turns with Zoro. talk() is wired to the orb (and later the "Zoro" wake word). */
-export const voice = createVoice({ post: (p, b) => post(p, b), onState: (v) => { state.voice = { ...state.voice, ...v }; emit(); } });
+export const voice = createVoice({
+  post: (p, b) => post(p, b),
+  onState: (v) => {
+    state.voice = { ...state.voice, ...v };
+    native?.listen?.(v.state === "idle"); // the "Zoro" listener gives up the mic during a voice turn
+    emit();
+  },
+});
 
 export async function ask(text) {
   const r = await post("/api/chat", { text });

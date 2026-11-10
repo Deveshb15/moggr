@@ -20,6 +20,7 @@ export function createVoice({ post, onState }) {
   let player = null;
   const set = (s, extra = {}) => { state = s; onState({ state: s, ...extra }); };
 
+  /** Short two-tone chime; resolves once it has finished so it never ends up in the recording. */
   function beep(up = true) {
     try {
       const ctx = new AudioContext();
@@ -34,6 +35,7 @@ export function createVoice({ post, onState }) {
       o.stop(ctx.currentTime + 0.2);
       setTimeout(() => ctx.close(), 400);
     } catch {}
+    return new Promise((r) => setTimeout(r, 260));
   }
 
   async function record() {
@@ -104,7 +106,7 @@ export function createVoice({ post, onState }) {
       set("listening");
       // Turn the music down first (smart-speaker style) so it doesn't drown out your voice.
       await Promise.race([post("/api/duck").catch(() => {}), new Promise((r) => setTimeout(r, 900))]);
-      beep(true);
+      await beep(true);
       const audio = await record();
       if (!audio) return set("idle", { caption: "Didn't hear anything" });
       beep(false);

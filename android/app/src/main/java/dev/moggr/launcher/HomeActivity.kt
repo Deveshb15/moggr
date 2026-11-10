@@ -57,6 +57,9 @@ class HomeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         bridge.invalidateApps() // apps may have been installed or removed meanwhile
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            WakeWordService.start(this) // must start while visible; it keeps running behind other apps
+        }
         immersive()
     }
 
@@ -75,6 +78,9 @@ class HomeActivity : Activity() {
         super.onNewIntent(intent)
         val data = intent.dataString
         when {
+            intent.action == WakeWordService.ACTION_WAKE ->
+                if (isOwnUrl(web.url)) web.evaluateJavascript("window.moggr && window.moggr.wake && window.moggr.wake()", null)
+                else WakeWordService.requestListening(this, true) // e.g. mid Spotify login: nothing to answer with
             isOwnUrl(data) -> web.loadUrl(data!!)
             isOwnUrl(web.url) -> web.evaluateJavascript("location.hash='#/home'", null)
             else -> web.loadUrl(HOME_URL) // e.g. a half-finished Spotify login: Home always gets you out

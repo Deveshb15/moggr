@@ -12,6 +12,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1"
+        ndk { abiFilters += "arm64-v8a" } // the Moto is arm64; keeps the wake-word libs small
     }
 
     compileOptions {
@@ -21,5 +22,6 @@ android {
 }
 
 dependencies {
+    implementation(files("libs/sherpa-onnx-2.0.1.aar")) // on-device "Zoro" wake word; fetch with ./fetch-wake-word.sh
     testImplementation("junit:junit:4.13.2")
 }

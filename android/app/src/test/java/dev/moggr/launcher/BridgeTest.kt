@@ -38,4 +38,17 @@ class BridgeTest {
         ), "dev.moggr.launcher")
         assertEquals(listOf("chrome", "YouTube"), got.map { it.label })
     }
+
+    @Test
+    fun pcmScalesToUnitRange() {
+        val f = pcmToFloat(shortArrayOf(0, 16384, -32768, 32767), 3)
+        assertEquals(3, f.size)
+        assertEquals(0f, f[0]); assertEquals(0.5f, f[1]); assertEquals(-1f, f[2])
+    }
+
+    @Test
+    fun listenerResumesItselfAfterAForgottenPause() {
+        assertFalse(pausedTooLong(pausedAt = 0, now = 60_000))
+        assertTrue(pausedTooLong(pausedAt = 0, now = 91_000))
+    }
 }

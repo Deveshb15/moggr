@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <title>moggr</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="deck">
+    <section class="time">
+      <div class="now" id="now">--:--</div>
+      <div class="date" id="date"></div>
+      <div class="clocks" id="clocks"></div>
+    </section>
+
+    <section class="music" id="music">
+      <div class="connect" id="connect" hidden>
+        <p>Spotify isn't connected</p>
+        <a class="pill" href="/spotify/login">Connect Spotify</a>
+      </div>
+      <div class="player" id="player">
+        <img class="art" id="art" alt="">
+        <div class="meta">
+          <div class="title" id="title">Nothing playing</div>
+          <div class="artist" id="artist">Open Spotify on your Mac</div>
+          <div class="bar"><span id="progress"></span></div>
+          <div class="controls">
+            <button data-act="previous" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+            <button data-act="toggle" class="main" aria-label="Play or pause"><svg viewBox="0 0 24 24" id="toggle-icon"><path d="M7 4l13 8-13 8z"/></svg></button>
+            <button data-act="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+            <input type="range" id="volume" min="0" max="100" aria-label="Volume">
+          </div>
+        </div>
+      </div>
+      <div class="playlists" id="playlists"></div>
+    </section>
+
+    <footer class="strip">
+      <div class="weather" id="weather"></div>
+      <button class="agent" id="agent-open"><span class="dot" id="agent-dot"></span><span id="agent-last">Ask Hermes…</span></button>
+    </footer>
+  </main>
+
+  <div class="sheet" id="sheet" hidden>
+    <div class="transcript" id="transcript"></div>
+    <form id="ask">
+      <input id="ask-input" autocomplete="off" placeholder="Ask Hermes…">
+      <button type="button" id="sheet-close" aria-label="Close">✕</button>
+    </form>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

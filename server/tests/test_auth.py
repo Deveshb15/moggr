@@ -1,0 +1,53 @@
+from moggr.auth import COOKIE
+
+
+def test_pairing_code_is_single_use(make_client):
+    c = make_client(paired=False)
+    code = c.app.state.auth.new_code()
+    r = c.get(f"/pair?code={code}", follow_redirects=False)
+    assert r.status_code == 303 and COOKIE in r.cookies
+    c.cookies.clear()
+    assert c.get(f"/pair?code={code}", follow_redirects=False).status_code == 401
+
+
+def test_expired_pairing_code_rejected(make_client, monkeypatch):
+    import moggr.auth
+    c = make_client(paired=False)
+    code = c.app.state.auth.new_code()
+    monkeypatch.setattr(moggr.auth.time, "time", lambda: 10**12)
+    assert c.get(f"/pair?code={code}", follow_redirects=False).status_code == 401
+
+
+def test_unpaired_requests_are_rejected(make_client):
+    c = make_client(paired=False)
+    assert c.get("/api/weather").status_code == 401
+    assert c.get("/events").status_code == 401
+    assert c.post("/api/chat", json={"text": "hi"}).status_code == 401
+    assert c.get("/").status_code == 401  # unpaired page
+    assert c.get("/app.js").status_code == 401
+    assert c.get("/health").status_code == 200
+    assert c.get("/manifest.webmanifest").status_code == 200
+
+
+def test_tampered_cookie_rejected(make_client):
+    c = make_client(paired=False)
+    c.cookies.set(COOKIE, "abcd.deadbeef")
+    assert c.get("/api/weather").status_code == 401
+
+
+def test_paired_device_gets_deck(make_client):
+    c = make_client()
+    r = c.get("/")
+    assert r.status_code == 200 and "moggr" in r.text
+
+
+def test_mcp_requires_bearer_even_with_cookie(make_client):
+    c = make_client()
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    # Host as Hermes sends it; the SDK's DNS-rebinding guard rejects other hosts.
+    hdrs = {"Accept": "application/json, text/event-stream", "Host": "127.0.0.1:8000"}
+    assert c.post("/mcp/", json=body, headers=hdrs).status_code == 401
+    r = c.post("/mcp/", json=body, headers={**hdrs, "Authorization": "Bearer mcp-token-123456"})
+    assert r.status_code == 200
+    names = {t["name"] for t in r.json()["result"]["tools"]}
+    assert {"spotify_now_playing", "spotify_control", "spotify_search_play"} <= names

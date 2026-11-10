@@ -1,0 +1,112 @@
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from moggr.spotify import Spotify, SpotifyError
+
+MAC = {"id": "mac1", "name": "Devesh's MacBook", "type": "Computer", "is_active": False}
+PHONE = {"id": "ph1", "name": "Moto", "type": "Smartphone", "is_active": True}
+
+
+def make(tmp_path, routes, connected=True):
+    """routes: {(method, path): response or callable}; records calls."""
+    calls = []
+
+    def handler(req):
+        key = (req.method, req.url.path)
+        calls.append(key + (req.url.params, req.content))
+        if key == ("POST", "/api/token"):
+            return httpx.Response(200, json={"access_token": f"tok{len(calls)}", "expires_in": 3600})
+        res = routes.get(key, httpx.Response(204))
+        return res(req) if callable(res) else res
+
+    if connected:
+        (tmp_path / "spotify.json").write_text(json.dumps({"refresh_token": "r"}))
+    sp = Spotify(httpx.AsyncClient(transport=httpx.MockTransport(handler)), "id", "sec", "https://x/cb", tmp_path)
+    return sp, calls
+
+
+def paths(calls):
+    return [(m, p) for m, p, *_ in calls]
+
+
+def test_refreshes_token_on_401_and_retries_once(tmp_path):
+    seen = []
+
+    def player(req):
+        seen.append(req.headers["authorization"])
+        return httpx.Response(401) if len(seen) == 1 else httpx.Response(204)
+
+    sp, calls = make(tmp_path, {("GET", "/v1/me/player"): player})
+    assert asyncio.run(sp.now_playing()) is None
+    assert paths(calls).count(("POST", "/api/token")) == 2  # initial + forced refresh
+    assert seen[0] != seen[1]
+
+
+def test_play_transfers_to_inactive_mac_first(tmp_path):
+    sp, calls = make(tmp_path, {("GET", "/v1/me/player/devices"): httpx.Response(200, json={"devices": [PHONE, MAC]})})
+    asyncio.run(sp.play("spotify:playlist:abc"))
+    p = paths(calls)
+    assert p.index(("PUT", "/v1/me/player")) < p.index(("PUT", "/v1/me/player/play"))
+    transfer = next(c for c in calls if c[:2] == ("PUT", "/v1/me/player"))
+    assert json.loads(transfer[3]) == {"device_ids": ["mac1"], "play": False}
+    play = next(c for c in calls if c[:2] == ("PUT", "/v1/me/player/play"))
+    assert play[2]["device_id"] == "mac1" and json.loads(play[3]) == {"context_uri": "spotify:playlist:abc"}
+
+
+def test_play_track_uses_uris(tmp_path):
+    sp, calls = make(tmp_path, {("GET", "/v1/me/player/devices"): httpx.Response(200, json={"devices": [{**MAC, "is_active": True}]})})
+    asyncio.run(sp.play("spotify:track:t1"))
+    play = next(c for c in calls if c[:2] == ("PUT", "/v1/me/player/play"))
+    assert json.loads(play[3]) == {"uris": ["spotify:track:t1"]}
+    assert ("PUT", "/v1/me/player") not in paths(calls)  # already active, no transfer
+
+
+def test_no_devices_gives_readable_error(tmp_path):
+    sp, _ = make(tmp_path, {("GET", "/v1/me/player/devices"): httpx.Response(200, json={"devices": []})})
+    with pytest.raises(SpotifyError, match="open Spotify on the Mac"):
+        asyncio.run(sp.control("play"))
+
+
+def test_search_skips_spotify_owned_playlists(tmp_path):
+    items = [{"name": "Lofi Girl (editorial)", "uri": "spotify:playlist:ed", "owner": {"id": "spotify"}},
+             None,
+             {"name": "lofi beats", "uri": "spotify:playlist:user", "owner": {"id": "someone"}}]
+    sp, calls = make(tmp_path, {
+        ("GET", "/v1/search"): httpx.Response(200, json={"playlists": {"items": items}}),
+        ("GET", "/v1/me/player/devices"): httpx.Response(200, json={"devices": [{**MAC, "is_active": True}]}),
+    })
+    assert asyncio.run(sp.search_play("lo-fi")) == "lofi beats"
+    play = next(c for c in calls if c[:2] == ("PUT", "/v1/me/player/play"))
+    assert json.loads(play[3]) == {"context_uri": "spotify:playlist:user"}
+
+
+def test_rate_limit_and_bad_input(tmp_path):
+    sp, _ = make(tmp_path, {("POST", "/v1/me/player/next"): httpx.Response(429, headers={"Retry-After": "7"})})
+    with pytest.raises(SpotifyError, match="7s"):
+        asyncio.run(sp.control("next"))
+    with pytest.raises(SpotifyError):
+        asyncio.run(sp.control("rm -rf"))
+    with pytest.raises(SpotifyError):
+        asyncio.run(sp.search_play("x", kind="podcast"))
+
+
+def test_volume_is_clamped(tmp_path):
+    sp, calls = make(tmp_path, {})
+    asyncio.run(sp.control("volume", 150))
+    vol = next(c for c in calls if c[:2] == ("PUT", "/v1/me/player/volume"))
+    assert vol[2]["volume_percent"] == "100"
+
+
+def test_not_connected(tmp_path):
+    sp, _ = make(tmp_path, {}, connected=False)
+    assert not sp.connected
+    with pytest.raises(SpotifyError, match="isn't connected"):
+        asyncio.run(sp.now_playing())
+
+
+def test_callback_rejects_forged_state(make_client):
+    c = make_client()
+    assert c.get("/spotify/callback?code=abc&state=nonce.badsig").status_code == 400

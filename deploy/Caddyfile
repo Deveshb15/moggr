@@ -1,0 +1,8 @@
+moggr.example.com {
+	encode zstd gzip
+	# MCP is for Hermes on loopback only; never expose it publicly.
+	respond /mcp* 404
+	reverse_proxy 127.0.0.1:8000 {
+		flush_interval -1 # stream SSE immediately
+	}
+}

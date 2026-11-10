@@ -1,0 +1,16 @@
+[Unit]
+Description=moggr-server (deck backend)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hermes
+WorkingDirectory=/home/hermes/moggr/server
+EnvironmentFile=/home/hermes/moggr/.env
+ExecStart=/home/hermes/.local/bin/uv run --frozen --no-dev uvicorn moggr.app:main --factory --host 127.0.0.1 --port 8000 --proxy-headers
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

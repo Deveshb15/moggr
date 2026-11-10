@@ -11,6 +11,7 @@ export const state = {
   transcript: [],       // [{ role, text }]
   busy: false,
   voice: { state: "idle", caption: "", heard: "" },
+  notice: null,         // the latest desk notification on screen: { id, at, title, body, speak, say }
 };
 const subs = new Set();
 const emit = () => subs.forEach((fn) => fn(state));
@@ -132,6 +133,31 @@ function push(role, text) {
   if (state.transcript.length > 50) state.transcript.shift();
 }
 
+/** Desk notifications (reminders, briefings) are read aloud except at night. */
+export const QUIET = { from: 23, to: 8 };
+export const isQuiet = (hour) => hour >= QUIET.from || hour < QUIET.to;
+
+/** A notification replayed after a reconnect only shows if it's recent and wasn't dismissed. */
+export const shouldShow = (n, dismissed, nowSec = Date.now() / 1000) =>
+  !dismissed.includes(n.id) && (!n.replay || nowSec - n.at < 15 * 60);
+
+const DISMISSED = "moggr.dismissed";
+const dismissedIds = () => { try { return JSON.parse(localStorage.getItem(DISMISSED)) || []; } catch { return []; } };
+export function dismissNotice() {
+  if (!state.notice) return;
+  try { localStorage.setItem(DISMISSED, JSON.stringify([state.notice.id, ...dismissedIds()].slice(0, 40))); } catch {}
+  state.notice = null;
+  emit();
+}
+
+function showNotice(n) {
+  if (!shouldShow(n, dismissedIds())) return;
+  state.notice = n;
+  emit();
+  native?.haptic();
+  if (n.speak && !n.replay && !isQuiet(new Date().getHours())) voice.announce(n.say?.length ? n.say : [n.title]);
+}
+
 /** Deck actions sent by the server: voice commands and Zoro's deck tools both arrive here. */
 export function runCommand(cmd, nav = (app) => (location.hash = `#/${app}`)) {
   if (cmd.action === "open" && APP_NAMES.includes(cmd.app)) nav(cmd.app);
@@ -162,6 +188,8 @@ function connectEvents() {
       push("error", "Hermes didn't answer — try again.");
     } else if (ev.type === "deck.command") {
       return runCommand(ev);
+    } else if (ev.type === "notify") {
+      return showNotice(ev);
     } else return;
     emit();
   };

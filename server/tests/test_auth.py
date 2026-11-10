@@ -51,7 +51,7 @@ def test_mcp_requires_bearer_even_with_cookie(make_client):
     assert r.status_code == 200
     names = {t["name"] for t in r.json()["result"]["tools"]}
     assert {"spotify_now_playing", "spotify_control", "spotify_search_play",
-            "deck_open", "deck_focus", "desk_weather"} <= names
+            "deck_open", "deck_focus", "desk_weather", "notify_deck"} <= names
 
 
 def test_hermes_can_drive_the_deck(make_client):
@@ -69,6 +69,12 @@ def test_hermes_can_drive_the_deck(make_client):
     assert call("deck_focus", action="start", minutes=500) == "ok"
     assert published == [("deck.command", {"action": "open", "app": "music"}),
                          ("deck.command", {"action": "focus", "op": "start", "minutes": 180})]
+    published.clear()
+    assert call("notify_deck", title="Stretch", body="Time to stand up.") == "shown on the desk and spoken"
+    assert call("notify_deck", title=" ").startswith("error")
+    (kind, n), = published
+    assert kind == "notify" and n["title"] == "Stretch" and n["speak"] is True
+    assert n["say"] == ["Stretch.", "Time to stand up."] and len(n["id"]) == 12
 
 
 def test_deck_files_are_revalidated_not_cached(make_client):

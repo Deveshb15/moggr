@@ -1,8 +1,12 @@
 """MCP server Hermes connects to (registered as `moggr`, so tools appear as mcp_moggr_*)."""
+import time
+import uuid
+
 from mcp.server.mcpserver import MCPServer
 
 from .events import Hub
 from .spotify import Spotify, SpotifyError
+from .voice import Sentences
 from .weather import Weather
 
 DECK_APPS = ["home", "music", "clock", "zoro", "weather", "world", "focus", "apps", "launcher"]
@@ -31,6 +35,19 @@ def build(spotify: Spotify, weather: Weather, hub: Hub) -> MCPServer:
         hub.publish("deck.command", action="focus", op=action,
                     minutes=max(1, min(int(minutes), 180)) if minutes and action == "start" else None)
         return "ok"
+
+    @mcp.tool()
+    async def notify_deck(title: str, body: str = "", speak: bool = True) -> str:
+        """Show a notification on the desk screen and (speak=true) have Zoro say it aloud, e.g. a reminder or a
+        morning briefing. title: a few words. body: one or two short sentences. Use this for every reminder:
+        a scheduled job that should reach the user must call notify_deck when it runs."""
+        title, body = title.strip()[:120], body.strip()[:600]
+        if not title:
+            return "error: title is required"
+        split = Sentences()
+        hub.publish("notify", id=uuid.uuid4().hex[:12], at=int(time.time()), title=title, body=body,
+                    speak=bool(speak), say=split.feed(f"{title}. {body} ") + split.flush())
+        return "shown on the desk" + (" and spoken" if speak else "")
 
     @mcp.tool()
     async def desk_weather() -> dict:

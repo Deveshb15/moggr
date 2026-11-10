@@ -210,3 +210,14 @@ test("Spotify controls update the screen before Spotify answers", async () => {
   assert.equal(np.shuffle, true);
   assert.equal(optimistic(null, "toggle"), "toggle"); // nothing known: let the server decide
 });
+
+test("desk notifications: quiet at night, replays only when recent and not dismissed", async () => {
+  const { isQuiet, shouldShow } = await import("./store.js");
+  assert.ok(isQuiet(23) && isQuiet(2) && isQuiet(7));
+  assert.ok(!isQuiet(8) && !isQuiet(14) && !isQuiet(22));
+  const now = 1_000_000;
+  assert.ok(shouldShow({ id: "a", at: now - 3600 }, [], now)); // live: always
+  assert.ok(shouldShow({ id: "a", at: now - 60, replay: true }, [], now));
+  assert.ok(!shouldShow({ id: "a", at: now - 3600, replay: true }, [], now)); // stale replay
+  assert.ok(!shouldShow({ id: "a", at: now - 60, replay: true }, ["a"], now)); // you dismissed it
+});

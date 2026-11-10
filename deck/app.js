@@ -10,7 +10,7 @@ import * as zoro from "./apps/zoro.js";
 import { h, html, icons } from "./lib/icons.js";
 import { backTarget, routeFromHash } from "./lib/route.js";
 import { hhmm } from "./lib/time.js";
-import { native, start, subscribe, voice } from "./store.js";
+import { dismissNotice, native, start, subscribe, voice } from "./store.js";
 
 const APPS = { home, music, clock, zoro, weather, world, focus, apps, launcher };
 const view = document.getElementById("view");
@@ -82,6 +82,22 @@ subscribe((s) => {
   if (v === "idle") pillTimer = setTimeout(() => (pill.hidden = true), 2500);
 });
 
+// Desk notifications: a banner over any app until you tap it away.
+const noticeTitle = h("div", { className: "notice-title" });
+const noticeBody = h("div", { className: "notice-body" });
+const noticeTime = h("span", { className: "mono dim" });
+const notice = h("button", { className: "notice", hidden: true, ariaLabel: "Dismiss notification", onclick: dismissNotice },
+  zoro.orb("xs"), h("span", { className: "notice-text" }, noticeTitle, noticeBody), noticeTime);
+subscribe((s) => {
+  const n = s.notice;
+  notice.hidden = !n;
+  if (!n) return;
+  noticeTitle.textContent = n.title;
+  noticeBody.textContent = n.body;
+  noticeBody.hidden = !n.body;
+  noticeTime.textContent = new Date(n.at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+});
+
 // Swipe the pill sideways or down to dismiss it; a plain tap still opens Zoro.
 let pillDrag = null;
 pill.addEventListener("pointerdown", (e) => { pillDrag = { x: e.clientX, y: e.clientY, moved: false }; pill.setPointerCapture(e.pointerId); });
@@ -125,7 +141,7 @@ async function wakeLock() { try { if (!document.hidden) await navigator.wakeLock
 document.addEventListener("visibilitychange", wakeLock);
 
 document.body.prepend(dock);
-document.body.append(pill);
+document.body.append(pill, notice);
 window.addEventListener("hashchange", render);
 window.addEventListener("moggr:pins", renderPins);
 const tick = () => (dockTime.textContent = hhmm());

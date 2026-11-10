@@ -89,3 +89,19 @@ def test_desk_session_rotates_after_quiet():
     assert s.current() == first  # still talking
     now[0] += IDLE_RESET + 1
     assert s.current() != first  # long quiet: fresh, short context
+
+
+def test_notifications_are_replayed_to_a_deck_that_reconnects():
+    async def run():
+        hub = Hub()
+        hub.publish("notify", id="a", title="Stretch")
+        hub.publish("transcript.delta", delta="x")  # chat events are live-only
+        s = hub.stream()
+        assert await anext(s) == ": connected\n\n"
+        replay = json.loads((await anext(s))[6:])
+        hub.publish("notify", id="b", title="Water")
+        live = json.loads((await anext(s))[6:])
+        return replay, live
+    replay, live = asyncio.run(run())
+    assert replay == {"type": "notify", "id": "a", "title": "Stretch", "replay": True}
+    assert live["id"] == "b" and "replay" not in live

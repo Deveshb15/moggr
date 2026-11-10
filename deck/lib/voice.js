@@ -251,6 +251,33 @@ export function createVoice({ post, onState }) {
     return result.end ? { end: caption } : { reply: caption };
   }
 
+  /** Read a notification aloud after a chime, with the music down. Only when Zoro is idle; a tap stops it. */
+  async function announce(pieces) {
+    if (state !== "idle" || !pieces?.length) return;
+    let stopped = false, player = null;
+    stopSpeech = () => { stopped = true; player?.pause(); player?.onended?.(); };
+    set("speaking", { heard: "", caption: "" });
+    const ducking = post("/api/duck").catch(() => {});
+    try {
+      await beep(true);
+      let synth = Promise.resolve();
+      const audio = pieces.map((text) => (synth = synth.then(() => speakPiece(text)))); // in order, one at a time
+      for (const next of audio) {
+        const blob = await next;
+        if (stopped) break;
+        if (!blob) continue;
+        const url = URL.createObjectURL(blob);
+        player = new Audio(url);
+        await new Promise((r) => { player.onended = player.onerror = r; player.play().catch(r); });
+        URL.revokeObjectURL(url);
+      }
+    } finally {
+      stopSpeech = null;
+      set("idle", { caption: "" });
+      ducking.then(() => post("/api/unduck").catch(() => {}));
+    }
+  }
+
   /** Start a conversation; tap while listening sends early, tap while Zoro thinks or speaks ends it. */
   async function talk() {
     if (state === "listening") return cancelRec?.();
@@ -275,5 +302,5 @@ export function createVoice({ post, onState }) {
     }
   }
 
-  return { talk, get state() { return state; } };
+  return { talk, announce, get state() { return state; } };
 }

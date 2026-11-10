@@ -1,15 +1,19 @@
 """In-process pub/sub fanned out to deck clients over SSE."""
 import asyncio
 import json
+from collections import deque
 
 
 class Hub:
     def __init__(self, keepalive: float = 15):
         self._subs: set[asyncio.Queue] = set()
         self._keepalive = keepalive
+        self.notices: deque = deque(maxlen=20)  # replayed to a deck that (re)connects, so nothing is missed
 
     def publish(self, type: str, **data) -> None:
         event = {"type": type, **data}
+        if type == "notify":
+            self.notices.append(event)
         for q in list(self._subs):
             try:
                 q.put_nowait(event)
@@ -21,6 +25,8 @@ class Hub:
         self._subs.add(q)
         try:
             yield ": connected\n\n"
+            for event in list(self.notices):
+                yield f"data: {json.dumps({**event, 'replay': True})}\n\n"
             while True:
                 try:
                     event = await asyncio.wait_for(q.get(), self._keepalive)

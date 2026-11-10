@@ -10,10 +10,9 @@ export function wxIcon(label, isDay = true) {
   }[label] || icons.cloud;
 }
 
-/** Card tint by condition and time of day. */
-export const wxTone = (c) => (!c.is_day ? "night" : ["Rain", "Drizzle", "Storm"].includes(c.label) ? "rain"
-  : ["Cloudy", "Fog"].includes(c.label) ? "cloud" : "day");
+const isDayHour = (hhmm) => { const hr = +hhmm.slice(0, 2); return hr >= 6 && hr < 18; };
 
+// Two cities side by side, split by a hairline. Black and white only.
 export function mount(el) {
   const root = h("div", { className: "weather" });
   el.append(root);
@@ -21,15 +20,18 @@ export function mount(el) {
     const cities = s.weather?.cities || [];
     root.classList.toggle("stale", !!s.weather?.stale);
     root.replaceChildren(...(cities.length ? cities.map((c) =>
-      h("div", { className: `w-city tone-${wxTone(c)}` },
+      h("div", { className: "w-city" },
         h("div", { className: "w-top" },
-          h("div", {}, h("div", { className: "w-name", textContent: c.city }), h("div", { className: "w-temp", textContent: `${c.temp}°` })),
+          h("div", {},
+            h("div", { className: "mono dim", textContent: c.city }),
+            h("div", { className: "w-temp", textContent: `${c.temp}°` }),
+            h("div", { className: "w-label", textContent: c.label }),
+            h("div", { className: "w-hilo mono dim", textContent: `H ${c.hi}°  ·  L ${c.lo}°` })),
           h("span", { className: "w-icon" }, html(wxIcon(c.label, c.is_day)))),
-        h("div", { className: "w-label", textContent: `${c.label}  ·  H ${c.hi}°  L ${c.lo}°` }),
         h("div", { className: "w-hours" }, ...(c.hourly || []).slice(0, 6).map((hr, i) =>
           h("div", { className: "w-hour" },
-            h("span", { textContent: i ? hr.time.slice(0, 2) : "Now" }),
-            html(wxIcon(hr.label, +hr.time.slice(0, 2) >= 6 && +hr.time.slice(0, 2) < 18)),
+            h("span", { className: "mono", textContent: i ? hr.time : "Now" }),
+            html(wxIcon(hr.label, isDayHour(hr.time))),
             h("b", { textContent: `${hr.temp}°` })))))) : [h("div", { className: "empty", textContent: "Loading weather…" })]));
   });
 }

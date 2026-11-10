@@ -28,8 +28,6 @@ export function relLabel(mins) {
 export const dayKey = (p) => p.year * 10000 + p.month * 100 + p.day;
 export const isNight =(hour) => hour < 6 || hour >= 18;
 export const hhmm = (d = new Date()) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-export const longDate = (d = new Date()) =>
-  d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
 
 const NS = "http://www.w3.org/2000/svg";
 function svgEl(tag, attrs, parent) {

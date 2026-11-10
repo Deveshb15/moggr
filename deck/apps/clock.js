@@ -1,5 +1,6 @@
 import { h } from "../lib/icons.js";
 import { SKINS, swipeTo } from "../lib/skins.js";
+import { subscribe } from "../store.js";
 
 const KEY = "moggr.clockSkin";
 const load = () => { try { return Math.max(0, SKINS.findIndex((s) => s.id === localStorage.getItem(KEY))); } catch { return 0; } };
@@ -7,18 +8,17 @@ const load = () => { try { return Math.max(0, SKINS.findIndex((s) => s.id === lo
 export function mount(el) {
   let index = load();
   let skin = null;
+  let info = "";
   const stage = h("div", { className: "clock-stage" });
-  const name = h("div", { className: "skin-name" });
   const dots = h("div", { className: "pager" }, ...SKINS.map(() => h("span")));
-  const root = h("div", { className: "clockapp" }, stage, h("div", { className: "clock-foot" }, name, dots));
+  const root = h("div", { className: "clockapp" }, stage, dots);
   el.append(root);
 
   const show = () => {
     skin = SKINS[index].make();
     stage.replaceChildren(skin.el);
     skin.set(new Date());
-    root.dataset.skin = SKINS[index].id;
-    name.textContent = SKINS[index].name;
+    skin.info(info);
     [...dots.children].forEach((d, i) => d.classList.toggle("on", i === index));
     try { localStorage.setItem(KEY, SKINS[index].id); } catch {}
   };
@@ -33,7 +33,12 @@ export function mount(el) {
     if (next !== index) { index = next; show(); }
   });
 
+  const off = subscribe((s) => {
+    const c = s.weather?.cities?.[0];
+    info = c ? `${c.city} · ${c.temp}° ${c.label}` : "";
+    skin?.info(info);
+  });
   show();
   const t = setInterval(() => skin.set(new Date()), 1000);
-  return () => clearInterval(t);
+  return () => { off(); clearInterval(t); };
 }

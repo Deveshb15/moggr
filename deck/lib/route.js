@@ -1,5 +1,5 @@
 // Pure routing rules for the shell (tested in app.test.mjs).
-export const APP_NAMES = ["home", "music", "clock", "zoro", "dash", "weather", "world", "focus", "apps"];
+export const APP_NAMES = ["home", "music", "clock", "zoro", "dash", "weather", "world", "focus", "apps", "launcher"];
 
 export function routeFromHash(hash) {
   const name = (hash || "").replace(/^#\/?/, "").split(/[/?]/)[0];

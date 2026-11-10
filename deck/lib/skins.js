@@ -50,7 +50,7 @@ function dial() {
 }
 
 // C4 · Tiles: hours and minutes on two solid tiles, like a bedside flip clock.
-function tiles() {
+export function tiles() {
   const h = div("tile-num"), m = div("tile-num"), line = div("tiles-date mono");
   const el = div("skin-tiles");
   const row = div("tiles-row");

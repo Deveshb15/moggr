@@ -3,6 +3,7 @@ import * as clock from "./apps/clock.js";
 import * as dash from "./apps/dash.js";
 import * as focus from "./apps/focus.js";
 import * as home from "./apps/home.js";
+import * as launcher from "./apps/launcher.js";
 import * as music from "./apps/music.js";
 import * as weather from "./apps/weather.js";
 import * as world from "./apps/world.js";
@@ -12,7 +13,7 @@ import { backTarget, routeFromHash } from "./lib/route.js";
 import { hhmm } from "./lib/time.js";
 import { native, start, subscribe } from "./store.js";
 
-const APPS = { home, music, clock, zoro, dash, weather, world, focus, apps };
+const APPS = { home, music, clock, zoro, dash, weather, world, focus, apps, launcher };
 const view = document.getElementById("view");
 let route = null;
 let cleanup = null;
@@ -45,7 +46,8 @@ function dockBtn(name, label, child, extra = "") {
 const nowBtn = dockBtn("music", "Now playing", h("span", { className: "dock-np" }, dockArt, html(icons.music)));
 const zoroBtn = dockBtn("zoro", "Zoro", zoro.orb("xs"), "dock-zoro");
 const dock = h("nav", { className: "dock" },
-  dockTime, nowBtn, zoroBtn, pins, h("div", { className: "dock-spacer" }), dockBtn("home", "Home", html(icons.home)));
+  dockTime, nowBtn, zoroBtn, dockBtn("launcher", "All apps", html(icons.apps)), pins,
+  h("div", { className: "dock-spacer" }), dockBtn("home", "Home", html(icons.house)));
 
 function renderPins() {
   pins.replaceChildren(...(native ? apps.getPins() : []).map((p) =>

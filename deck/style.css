@@ -69,20 +69,23 @@ img { display: block; }
 @keyframes breathe { 50% { transform: scale(1.05); filter: brightness(1.12); } }
 @keyframes swirl { to { transform: rotate(360deg); } }
 
-/* ---------- home (H3 clock home) ---------- */
-.home { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 34px; align-items: center; }
-.home-left { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.home-time { font-size: 136px; font-weight: 200; letter-spacing: -0.06em; line-height: 0.9; }
-.home-date { font-size: 19px; color: var(--dim); }
-.mini { display: flex; gap: 12px; align-items: center; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
-.mini img { width: 48px; height: 48px; border-radius: 9px; object-fit: cover; }
-.mini-meta { min-width: 0; } .mini-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-sub { font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.home-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px 8px; }
-.tile { display: flex; flex-direction: column; align-items: center; gap: 9px; }
-.tile-icon { width: 76px; height: 76px; border-radius: 22px; display: grid; place-items: center; color: var(--fg); background: var(--well); box-shadow: var(--ring); transition: transform 0.12s; }
+/* ---------- home: flip clock + one quiet line ---------- */
+.home { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+.home .tile4 { width: min(370px, 42vw); height: min(318px, 74dvh); }
+.home .tile-num { font-size: min(236px, 56dvh); }
+.home-line { display: flex; align-items: center; gap: 22px; color: var(--dim); max-width: 100%; }
+.home-line > * + *::before { content: "·"; margin-right: 22px; color: var(--faint); }
+.home-np { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--fg); }
+.home-np img { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; }
+.home-np span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+
+/* ---------- launcher (all apps) ---------- */
+.v-launcher { display: grid; place-items: center; }
+.launcher { display: grid; grid-template-columns: repeat(4, 112px); gap: 22px 44px; }
+.tile { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.tile-icon { width: 92px; height: 92px; border-radius: 26px; display: grid; place-items: center; color: var(--fg); background: var(--well); box-shadow: var(--ring); transition: transform 0.12s; }
 .tile:active .tile-icon { transform: scale(0.93); }
-.tile-icon svg { width: 28px; height: 28px; }
+.tile-icon svg { width: 34px; height: 34px; }
 .tile-label { font-size: 13px; color: rgb(255 255 255 / 0.75); }
 
 /* ---------- dashboard (D1 two columns) ---------- */

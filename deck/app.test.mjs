@@ -31,7 +31,7 @@ test("day comparison survives month boundaries", () => {
 });
 
 test("routing: new apps resolve, removed ones fall back home, back never leaves home", () => {
-  for (const r of ["zoro", "world", "focus", "music"]) assert.equal(routeFromHash(`#/${r}`), r);
+  for (const r of ["zoro", "world", "focus", "music", "launcher"]) assert.equal(routeFromHash(`#/${r}`), r);
   for (const r of ["hermes", "calendar", "mac", "constructor", ""]) assert.equal(routeFromHash(`#/${r}`), "home");
   assert.equal(backTarget("clock"), "home");
   assert.equal(backTarget("home"), null);

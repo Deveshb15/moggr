@@ -76,15 +76,21 @@ img { display: block; }
 @keyframes breathe { 50% { transform: scale(1.05); filter: brightness(1.12); } }
 @keyframes swirl { to { transform: rotate(360deg); } }
 
-/* ---------- home: flip clock + one quiet line ---------- */
-.home { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
-.home .tile4 { width: min(370px, 42vw); height: min(318px, 74dvh); }
-.home .tile-num { font-size: min(236px, 56dvh); }
-.home-line { display: flex; align-items: center; gap: 22px; color: var(--dim); max-width: 100%; }
-.home-line > * + *::before { content: "·"; margin-right: 22px; color: var(--faint); }
-.home-np { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--fg); }
-.home-np img { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; }
-.home-np span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+/* ---------- home: flip-tile clock left, everyday apps right ---------- */
+.home { height: 100%; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 40px; align-items: center; }
+.home-left { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.home .tiles-row { gap: 10px; }
+.home .tile4 { width: 200px; height: 180px; border-radius: 20px; }
+.home .tile-num { font-size: 128px; }
+.home-date { margin-top: 2px; }
+.mini { display: flex; gap: 12px; align-items: center; padding-top: 14px; border-top: 1px solid var(--line); }
+.mini img { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; }
+.mini-meta { min-width: 0; }
+.mini-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-sub { font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px 10px; }
+.home-grid .tile-icon { width: 84px; height: 84px; border-radius: 24px; }
+.home-grid .tile-icon svg { width: 32px; height: 32px; }
 
 /* ---------- launcher (all apps) ---------- */
 .v-launcher { display: grid; place-items: center; }

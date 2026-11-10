@@ -1,5 +1,5 @@
 import { h, html, icons } from "../lib/icons.js";
-import { ask, subscribe } from "../store.js";
+import { ask, subscribe, voice } from "../store.js";
 
 /** Zoro's mark: a soft monochrome orb that breathes, and pulses while thinking. */
 export const orb = (size = "md") => h("div", { className: `orb orb-${size}` }, h("span"));
@@ -12,6 +12,9 @@ export function mount(el) {
   const send = h("button", { className: "send", ariaLabel: "Send", type: "submit" }, html(icons.send));
   const status = h("div", { className: "z-status" });
   const mark = orb("lg");
+  mark.onclick = () => voice.talk();
+  mark.setAttribute("role", "button");
+  mark.setAttribute("aria-label", "Talk to Zoro");
   const form = h("form", { className: "ask" }, input, send);
   const submit = async (text) => { if (text && (await ask(text))) input.value = ""; };
   form.onsubmit = (e) => { e.preventDefault(); submit(input.value.trim()); };
@@ -21,8 +24,12 @@ export function mount(el) {
     h("div", { className: "z-chat" }, list, form)));
 
   return subscribe((s) => {
-    mark.classList.toggle("busy", s.busy);
-    status.textContent = s.busy ? "Thinking…" : "Say “Zoro” — voice is coming next";
+    const v = s.voice.state;
+    mark.classList.toggle("busy", s.busy || v === "thinking");
+    mark.classList.toggle("listening", v === "listening");
+    mark.classList.toggle("speaking", v === "speaking");
+    status.textContent = { listening: "Listening…", thinking: "Thinking…", speaking: "Speaking — tap to stop" }[v]
+      || (s.busy ? "Thinking…" : "Tap me to talk");
     list.replaceChildren(...(s.transcript.length
       ? s.transcript.map((m) => h("div", { className: `msg ${m.role}`, textContent: m.text }))
       : [h("div", { className: "z-empty" },

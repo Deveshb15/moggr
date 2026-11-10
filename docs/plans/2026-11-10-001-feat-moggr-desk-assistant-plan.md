@@ -85,9 +85,10 @@ The user wants an extra screen on the desk that feels like CarPlay: a home grid,
 - **Cron notifications go through the `notify_deck` tool, not cron delivery.** Hermes cron has no HTTP delivery target.
 
 **Voice**
-- **Wake word runs in a native foreground service.** It uses `foregroundServiceType=microphone`, onnxruntime-android, and the openWakeWord melspectrogram → embedding ONNX models plus the custom "Zoro" model from U14. The browser can't hold the mic while Spotify or YouTube is in front, so this is the only way R8 holds.
-- **Utterance capture and playback are native too.** After the wake word, the service records until Silero VAD reports silence (15 s cap). It posts audio to `/voice` and plays the returned TTS audio. Wake detection pauses during playback.
-- **STT/TTS stay on the droplet.** STT uses faster-whisper `large-v3-turbo` int8; TTS uses Kokoro. If a 5 s clip takes more than 2.5 s on the `c-4` droplet, resize the droplet or drop to `distil-large-v3`.
+- **Tap-to-talk lives in the web shell.** The dock orb records via `getUserMedia` (the launcher grants the mic to moggr's own origin only), ends on silence, posts raw opus to `/api/voice`, and plays the reply sentence by sentence from `/api/speak`.
+- **Spotify ducks while Zoro listens and speaks.** Music drops to 20% and is restored afterwards unless the volume changed mid-turn; without this, music from the Mac speakers drowns out speech.
+- **Wake word is Picovoice Porcupine with a custom "Zoro" keyword, running natively.** On detection the launcher releases the mic and calls `window.moggr.wake()`, reusing the same voice path. Chosen over openWakeWord for accuracy and zero training; needs the user's free AccessKey and `.ppn` file.
+- **STT and TTS stay on the droplet.** Measured on `c-4`: `large-v3-turbo` took 7 s for a 5 s clip, so STT uses `small.en` (≈1.8 s) with a vocabulary prompt; Kokoro (≈2.4x real time) synthesizes the first sentence first.
 
 **Integrations**
 - **Spotify uses the Web API with the server as a confidential client.** It targets the Mac's Connect device, and Spotify-owned editorial playlists are skipped in search.

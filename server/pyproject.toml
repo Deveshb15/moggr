@@ -4,6 +4,11 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = ["fastapi", "uvicorn[standard]", "httpx", "mcp"]
 
+[project.optional-dependencies]
+# Speech models run only on the droplet; tests use a fake.
+voice = ["faster-whisper", "av<16",  # faster-whisper 1.2 passes an argument newer PyAV removed
+         "kokoro-onnx; python_version < '3.14'"]
+
 [dependency-groups]
 dev = ["pytest"]
 

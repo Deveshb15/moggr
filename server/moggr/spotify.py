@@ -27,6 +27,7 @@ class Spotify:
         self._file = data_dir / "spotify.json"
         self.device_name = device_name.lower()
         self._access, self._expires = "", 0.0
+        self._ducked_from: int | None = None  # volume before Zoro started listening
 
     # ---- auth ---------------------------------------------------------------
     @property
@@ -147,6 +148,24 @@ class Spotify:
             await self.api("PUT", "/me/player/volume", params={"volume_percent": max(0, min(100, int(value or 0)))})
         elif action == "shuffle":
             await self.api("PUT", "/me/player/shuffle", params={"state": str(bool(value)).lower()})
+
+    async def duck(self, to: int = 20) -> None:
+        """Lower the music while Zoro listens and speaks."""
+        np = await self.now_playing()
+        vol = (np or {}).get("device", {}).get("volume")
+        if not np or not np["is_playing"] or vol is None or vol <= to:
+            return
+        self._ducked_from = vol
+        await self.control("volume", to)
+
+    async def unduck(self, to: int = 20) -> None:
+        """Restore the music volume, unless someone changed it meanwhile (e.g. "Zoro, volume 50")."""
+        before, self._ducked_from = self._ducked_from, None
+        if before is None:
+            return
+        np = await self.now_playing()
+        if np and np["device"]["volume"] == to:
+            await self.control("volume", before)
 
     async def search_play(self, query: str, kind: str = "playlist") -> str:
         if kind not in KINDS:

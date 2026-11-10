@@ -1,4 +1,6 @@
 // One place that polls the server and holds shared state, so the dock and apps never double-poll.
+import { createVoice } from "./lib/voice.js";
+
 export const state = {
   spotify: null,        // { connected, now, error }
   spotifyAt: 0,
@@ -6,6 +8,7 @@ export const state = {
   weather: null,        // { cities, stale }
   transcript: [],       // [{ role, text }]
   busy: false,
+  voice: { state: "idle", caption: "", heard: "" },
 };
 const subs = new Set();
 const emit = () => subs.forEach((fn) => fn(state));
@@ -74,9 +77,12 @@ export function progressMs() {
   return Math.min(np.duration_ms, np.progress_ms + (np.is_playing ? Date.now() - state.spotifyAt : 0));
 }
 
+/** Voice turns with Zoro. talk() is wired to the orb (and later the "Zoro" wake word). */
+export const voice = createVoice({ post: (p, b) => post(p, b), onState: (v) => { state.voice = { ...state.voice, ...v }; emit(); } });
+
 export async function ask(text) {
   const r = await post("/api/chat", { text });
-  if (r.status === 409) toast("Hermes is still answering");
+  if (r.status === 409) toast("Zoro is still answering");
   return r.ok;
 }
 

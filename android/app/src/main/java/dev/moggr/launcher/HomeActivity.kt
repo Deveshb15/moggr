@@ -2,7 +2,9 @@ package dev.moggr.launcher
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +12,8 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -32,6 +36,9 @@ class HomeActivity : Activity() {
         web = newWebView()
         setContentView(web)
         web.loadUrl(intent?.dataString?.takeIf(::isOwnUrl) ?: HOME_URL)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) // for talking to Zoro
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         }
@@ -43,6 +50,7 @@ class HomeActivity : Activity() {
         settings.domStorageEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
         webViewClient = Client()
+        webChromeClient = Chrome()
         addJavascriptInterface(bridge, "MoggrAndroid")
     }
 
@@ -88,6 +96,16 @@ class HomeActivity : Activity() {
         window.insetsController?.apply {
             hide(WindowInsets.Type.systemBars())
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    /** Lets moggr's own page (and only it) use the microphone, once Android has granted it to the app. */
+    private inner class Chrome : WebChromeClient() {
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val audio = PermissionRequest.RESOURCE_AUDIO_CAPTURE
+            if (micOk && isOwnUrl(request.origin.toString()) && audio in request.resources) request.grant(arrayOf(audio))
+            else request.deny()
         }
     }
 

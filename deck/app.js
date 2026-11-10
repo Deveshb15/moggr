@@ -11,7 +11,7 @@ import * as zoro from "./apps/zoro.js";
 import { h, html, icons } from "./lib/icons.js";
 import { backTarget, routeFromHash } from "./lib/route.js";
 import { hhmm } from "./lib/time.js";
-import { native, start, subscribe } from "./store.js";
+import { native, start, subscribe, voice } from "./store.js";
 
 const APPS = { home, music, clock, zoro, dash, weather, world, focus, apps, launcher };
 const view = document.getElementById("view");
@@ -32,7 +32,8 @@ function render() {
 }
 
 // Called by the Android launcher for the hardware/gesture back.
-window.moggr = { back: () => { const t = backTarget(route); if (t) go(t); } };
+// Called by the Android launcher: hardware back, and the "Zoro" wake word.
+window.moggr = { back: () => { const t = backTarget(route); if (t) go(t); }, wake: () => voice.talk() };
 
 // ---------- dock ----------
 const dockTime = h("div", { className: "dock-time" });
@@ -44,7 +45,12 @@ function dockBtn(name, label, child, extra = "") {
   return a;
 }
 const nowBtn = dockBtn("music", "Now playing", h("span", { className: "dock-np" }, dockArt, html(icons.music)));
-const zoroBtn = dockBtn("zoro", "Zoro", zoro.orb("xs"), "dock-zoro");
+// The dock orb is the talk button (like a car's voice button); the Zoro app lives in the launcher.
+const zoroBtn = h("button", { className: "dock-btn dock-zoro", ariaLabel: "Talk to Zoro", onclick: () => voice.talk() }, zoro.orb("xs"));
+const pillOrb = zoro.orb("xs");
+const pillText = h("span", { className: "pill-text" });
+const pill = h("a", { className: "voice-pill", href: "#/zoro", hidden: true }, pillOrb, pillText);
+let pillTimer;
 const dock = h("nav", { className: "dock" },
   dockTime, nowBtn, zoroBtn, dockBtn("launcher", "All apps", html(icons.apps)), pins,
   h("div", { className: "dock-spacer" }), dockBtn("home", "Home", html(icons.house)));
@@ -59,7 +65,18 @@ subscribe((s) => {
   const art = s.spotify?.now?.art;
   if (art) { if (dockArt.src !== art) dockArt.src = art; } else dockArt.removeAttribute("src");
   nowBtn.classList.toggle("playing", !!s.spotify?.now?.is_playing);
-  zoroBtn.querySelector(".orb").classList.toggle("busy", s.busy);
+  const v = s.voice.state;
+  for (const o of [zoroBtn.querySelector(".orb"), pillOrb]) {
+    o.classList.toggle("busy", s.busy || v === "thinking");
+    o.classList.toggle("listening", v === "listening");
+    o.classList.toggle("speaking", v === "speaking");
+  }
+  // Floating caption so a voice turn works from any screen; it fades a few seconds after Zoro finishes.
+  pillText.textContent = v === "listening" ? "Listening…" : v === "thinking" ? s.voice.heard || "Thinking…" : s.voice.caption || "";
+  clearTimeout(pillTimer);
+  if (v !== "idle") pill.hidden = false;
+  else if (s.voice.caption) { pill.hidden = false; pillTimer = setTimeout(() => (pill.hidden = true), 5000); }
+  else pill.hidden = true;
 });
 
 // Swipe right from the left edge of the view goes Home, like CarPlay.
@@ -71,6 +88,7 @@ async function wakeLock() { try { if (!document.hidden) await navigator.wakeLock
 document.addEventListener("visibilitychange", wakeLock);
 
 document.body.prepend(dock);
+document.body.append(pill);
 window.addEventListener("hashchange", render);
 window.addEventListener("moggr:pins", renderPins);
 const tick = () => (dockTime.textContent = hhmm());

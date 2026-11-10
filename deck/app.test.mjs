@@ -63,3 +63,14 @@ test("dock pins: toggle, newest first, max 3", () => {
   assert.deepEqual(pins.map((p) => p.pkg), ["d", "c", "b"]);
   assert.deepEqual(togglePin(pins, { pkg: "c" }).map((p) => p.pkg), ["d", "b"]);
 });
+
+test("voice activity: waits, ends after silence, cancels when nobody speaks, caps length", async () => {
+  const { vadStep, isLoud, VAD } = await import("./lib/voice.js");
+  assert.equal(vadStep({ elapsed: 1000, heardSpeechAt: null, lastLoudAt: 0 }), "wait");
+  assert.equal(vadStep({ elapsed: VAD.noSpeechTimeout, heardSpeechAt: null, lastLoudAt: 0 }), "cancel");
+  assert.equal(vadStep({ elapsed: VAD.noSpeechTimeout, heardSpeechAt: null, lastLoudAt: 0, maxLevel: 0.1 }), "stop");
+  assert.equal(vadStep({ elapsed: 3000, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait");
+  assert.equal(vadStep({ elapsed: 3700, heardSpeechAt: 800, lastLoudAt: 2500 }), "stop");
+  assert.equal(vadStep({ elapsed: VAD.maxLength, heardSpeechAt: 800, lastLoudAt: VAD.maxLength - 10 }), "stop");
+  assert.ok(isLoud(0.1, 0.01) && !isLoud(0.015, 0.001) && !isLoud(0.045, 0.02));
+});

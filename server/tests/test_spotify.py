@@ -119,3 +119,43 @@ def test_playlists_include_cover_art_and_tolerate_missing_images(tmp_path):
     assert asyncio.run(sp.playlists()) == [
         {"name": "Focus", "uri": "spotify:playlist:a", "image": "https://i/a.jpg"},
         {"name": "Empty", "uri": "spotify:playlist:b", "image": None}]
+
+
+def _player(volume, playing=True):
+    return {"is_playing": playing, "item": {"name": "t", "artists": [], "album": {"images": []}},
+            "device": {"name": "Mac", "volume_percent": volume}}
+
+
+def test_duck_lowers_then_restores_volume(tmp_path):
+    vols = []
+    state = {"v": 70}
+    def player(req):
+        return httpx.Response(200, json=_player(state["v"]))
+    def volume(req):
+        state["v"] = int(req.url.params["volume_percent"]); vols.append(state["v"]); return httpx.Response(204)
+    sp, _ = make(tmp_path, {("GET", "/v1/me/player"): player, ("PUT", "/v1/me/player/volume"): volume})
+    asyncio.run(sp.duck())
+    asyncio.run(sp.unduck())
+    assert vols == [20, 70]
+
+
+def test_unduck_respects_a_volume_change_made_meanwhile(tmp_path):
+    state = {"v": 70}
+    vols = []
+    def volume(req):
+        state["v"] = int(req.url.params["volume_percent"]); vols.append(state["v"]); return httpx.Response(204)
+    sp, _ = make(tmp_path, {("GET", "/v1/me/player"): lambda r: httpx.Response(200, json=_player(state["v"])),
+                            ("PUT", "/v1/me/player/volume"): volume})
+    asyncio.run(sp.duck())
+    state["v"] = 50  # "Zoro, volume 50" while ducked
+    asyncio.run(sp.unduck())
+    assert vols == [20]
+
+
+def test_duck_does_nothing_when_paused_or_already_quiet(tmp_path):
+    vols = []
+    sp, _ = make(tmp_path, {("GET", "/v1/me/player"): lambda r: httpx.Response(200, json=_player(70, playing=False)),
+                            ("PUT", "/v1/me/player/volume"): lambda r: vols.append(1) or httpx.Response(204)})
+    asyncio.run(sp.duck())
+    asyncio.run(sp.unduck())
+    assert vols == []

@@ -20,8 +20,8 @@ def env(tmp_path):
 @pytest.fixture
 def make_client(tmp_path):
     """Build a TestClient whose outbound HTTP goes to `handler(request) -> httpx.Response`."""
-    def build(handler=lambda r: httpx.Response(404), paired=True):
-        app = create_app(env(tmp_path), httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    def build(handler=lambda r: httpx.Response(404), paired=True, voice=None):
+        app = create_app(env(tmp_path), httpx.AsyncClient(transport=httpx.MockTransport(handler)), voice)
         client = TestClient(app, base_url="https://testserver")
         client.__enter__()
         if paired:

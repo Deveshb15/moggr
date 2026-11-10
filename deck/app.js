@@ -1,18 +1,18 @@
 import * as apps from "./apps/apps.js";
-import * as calendar from "./apps/calendar.js";
 import * as clock from "./apps/clock.js";
 import * as dash from "./apps/dash.js";
-import * as hermes from "./apps/hermes.js";
+import * as focus from "./apps/focus.js";
 import * as home from "./apps/home.js";
-import * as mac from "./apps/mac.js";
 import * as music from "./apps/music.js";
 import * as weather from "./apps/weather.js";
+import * as world from "./apps/world.js";
+import * as zoro from "./apps/zoro.js";
 import { h, html, icons } from "./lib/icons.js";
 import { backTarget, routeFromHash } from "./lib/route.js";
 import { hhmm } from "./lib/time.js";
 import { native, start, subscribe } from "./store.js";
 
-const APPS = { home, music, clock, hermes, dash, weather, calendar, mac, apps };
+const APPS = { home, music, clock, zoro, dash, weather, world, focus, apps };
 const view = document.getElementById("view");
 let route = null;
 let cleanup = null;
@@ -43,9 +43,9 @@ function dockBtn(name, label, child, extra = "") {
   return a;
 }
 const nowBtn = dockBtn("music", "Now playing", h("span", { className: "dock-np" }, dockArt, html(icons.music)));
-const hermesBtn = dockBtn("hermes", "Hermes", html(icons.hermes), "dock-hermes");
+const zoroBtn = dockBtn("zoro", "Zoro", zoro.orb("xs"), "dock-zoro");
 const dock = h("nav", { className: "dock" },
-  dockTime, nowBtn, hermesBtn, pins, h("div", { className: "dock-spacer" }), dockBtn("home", "Home", html(icons.home)));
+  dockTime, nowBtn, zoroBtn, pins, h("div", { className: "dock-spacer" }), dockBtn("home", "Home", html(icons.home)));
 
 function renderPins() {
   pins.replaceChildren(...(native ? apps.getPins() : []).map((p) =>
@@ -57,7 +57,7 @@ subscribe((s) => {
   const art = s.spotify?.now?.art;
   if (art) { if (dockArt.src !== art) dockArt.src = art; } else dockArt.removeAttribute("src");
   nowBtn.classList.toggle("playing", !!s.spotify?.now?.is_playing);
-  hermesBtn.classList.toggle("busy", s.busy);
+  zoroBtn.querySelector(".orb").classList.toggle("busy", s.busy);
 });
 
 // Swipe right from the left edge of the view goes Home, like CarPlay.

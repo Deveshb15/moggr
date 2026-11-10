@@ -1,21 +1,25 @@
-import { h, html, icons } from "../lib/icons.js";
+import { artBackdrop, h, html, icons } from "../lib/icons.js";
 import { progressMs, refreshPlaylists, spotifyDo, state, subscribe } from "../store.js";
 
-const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+export const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 /** Transport row shared with the Dashboard. Returns { el, update(now) }. */
-export function transport(big = false) {
+export function transport({ big = false, extras = true } = {}) {
   const btn = (act, label, icon, cls = "") =>
     h("button", { className: `tbtn ${cls}`, ariaLabel: label, onclick: () => spotifyDo(act) }, html(icon));
   const toggle = btn("toggle", "Play or pause", icons.play, "main");
+  const shuffle = h("button", { className: "tbtn sm", ariaLabel: "Shuffle" }, html(icons.shuffle));
+  shuffle.onclick = () => spotifyDo("shuffle", { value: !state.spotify?.now?.shuffle });
   const vol = h("input", { type: "range", min: 0, max: 100, className: "vol", ariaLabel: "Volume" });
   vol.onchange = () => spotifyDo("volume", { value: +vol.value });
   const el = h("div", { className: `transport${big ? " big" : ""}` },
-    btn("previous", "Previous", icons.prev), toggle, btn("next", "Next", icons.next), vol);
+    extras ? shuffle : null, btn("previous", "Previous", icons.prev), toggle, btn("next", "Next", icons.next),
+    extras ? h("div", { className: "volwrap" }, html(icons.volume), vol) : null);
   return {
     el,
     update(now) {
       toggle.replaceChildren(html(now?.is_playing ? icons.pause : icons.play));
+      shuffle.classList.toggle("on", !!now?.shuffle);
       if (now?.device?.volume != null && document.activeElement !== vol) vol.value = now.device.volume;
     },
   };
@@ -23,33 +27,49 @@ export function transport(big = false) {
 
 export function connectPrompt() {
   return h("div", { className: "connect" },
-    h("p", { textContent: "Spotify isn't connected" }),
-    h("a", { className: "pill", href: "/spotify/login", textContent: "Connect Spotify" }));
+    html(icons.headphones),
+    h("p", { className: "connect-title", textContent: "Connect Spotify" }),
+    h("p", { textContent: "Log in with your email and password to control music on your Mac." }),
+    h("a", { className: "btn-primary", href: "/spotify/login", textContent: "Connect" }));
 }
 
 export function mount(el) {
+  const bg = artBackdrop();
   const art = h("img", { className: "art-lg", alt: "" });
   const title = h("div", { className: "m-title" });
   const artist = h("div", { className: "m-artist" });
+  const device = h("div", { className: "m-device" });
   const fill = h("span");
   const pos = h("span"), dur = h("span");
-  const tr = transport(true);
+  const tr = transport({ big: true });
   const shelf = h("div", { className: "shelf" });
   const player = h("div", { className: "music" },
     art,
-    h("div", { className: "m-meta" }, title, artist,
-      h("div", { className: "bar" }, fill), h("div", { className: "times" }, pos, dur), tr.el, shelf));
-  el.append(player);
+    h("div", { className: "m-meta" },
+      device, title, artist,
+      h("div", { className: "bar" }, fill), h("div", { className: "times" }, pos, dur),
+      tr.el,
+      h("div", { className: "shelf-head", textContent: "Your playlists" }), shelf));
+  el.append(bg.el, player);
 
+  let shelfKey = "";
   const render = (s) => {
-    if (s.spotify && !s.spotify.connected) return player.replaceChildren(connectPrompt());
+    if (s.spotify && !s.spotify.connected) { bg.set(null); return player.replaceChildren(connectPrompt()); }
     const np = s.spotify?.now;
+    bg.set(np?.art);
     title.textContent = np?.title || "Nothing playing";
     artist.textContent = np?.artist || s.spotify?.error || "Open Spotify on your Mac";
+    device.textContent = np?.device?.name ? `Playing on ${np.device.name}` : "";
     if (np?.art) { if (art.src !== np.art) art.src = np.art; } else art.removeAttribute("src");
     tr.update(np);
-    shelf.replaceChildren(...s.playlists.map((p) =>
-      h("button", { className: "pill", textContent: p.name, onclick: () => spotifyDo("play", { uri: p.uri }) })));
+    const key = s.playlists.map((p) => p.uri).join();
+    if (key !== shelfKey) {
+      shelfKey = key;
+      shelf.replaceChildren(...s.playlists.map((p) =>
+        h("button", { className: "pl", onclick: () => spotifyDo("play", { uri: p.uri }) },
+          p.image ? h("img", { src: p.image, alt: "" }) : h("span", { className: "pl-blank" }, html(icons.music)),
+          h("span", { className: "pl-name", textContent: p.name }))));
+    }
   };
   const tick = () => {
     const np = state.spotify?.now;

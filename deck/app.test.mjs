@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { togglePin } from "./apps/apps.js";
+import { PRESETS, remaining } from "./apps/focus.js";
 import { backTarget, routeFromHash } from "./lib/route.js";
+import { SKINS, handAngles, swipeTo } from "./lib/skins.js";
 import { dayKey, offsetMinutes, relLabel, zoneParts } from "./lib/time.js";
 
 test("zone offsets, including half-hour and DST", () => {
@@ -24,25 +26,40 @@ test("labels relative to IST match the macOS widget", () => {
 });
 
 test("day comparison survives month boundaries", () => {
-  // 1 Dec 01:00 IST is still 30 Nov in New York: must read "Yesterday", not "Tomorrow".
-  const d = new Date("2026-11-30T19:30:00Z");
+  const d = new Date("2026-11-30T19:30:00Z"); // 1 Dec in IST, still 30 Nov in New York
   assert.ok(dayKey(zoneParts("America/New_York", d)) < dayKey(zoneParts("Asia/Kolkata", d)));
 });
 
-test("routing: unknown hashes go home, back never leaves home", () => {
-  assert.equal(routeFromHash("#/music"), "music");
-  assert.equal(routeFromHash("#/music?x=1"), "music");
-  assert.equal(routeFromHash(""), "home");
-  assert.equal(routeFromHash("#/nope"), "home");
-  assert.equal(routeFromHash("#/constructor"), "home");
+test("routing: new apps resolve, removed ones fall back home, back never leaves home", () => {
+  for (const r of ["zoro", "world", "focus", "music"]) assert.equal(routeFromHash(`#/${r}`), r);
+  for (const r of ["hermes", "calendar", "mac", "constructor", ""]) assert.equal(routeFromHash(`#/${r}`), "home");
   assert.equal(backTarget("clock"), "home");
   assert.equal(backTarget("home"), null);
 });
 
+test("clock skins: swipe wraps both ways and ignores small drags", () => {
+  const n = SKINS.length;
+  assert.equal(swipeTo(0, -120), 1);
+  assert.equal(swipeTo(0, 120), n - 1);
+  assert.equal(swipeTo(n - 1, -120), 0);
+  assert.equal(swipeTo(2, 20), 2);
+});
+
+test("hand angles", () => {
+  assert.deepEqual(handAngles({ hour: 15, minute: 0, second: 0 }), { h: 90, m: 0, s: 0 });
+  assert.deepEqual(handAngles({ hour: 0, minute: 30, second: 30 }), { h: 15.25, m: 183, s: 180 });
+});
+
+test("focus timer counts down while running and freezes while paused", () => {
+  assert.equal(PRESETS[0].min, 25);
+  assert.equal(remaining({ endsAt: null, left: 90_000 }, 1_000), 90_000);
+  assert.equal(remaining({ endsAt: 61_000, left: 0 }, 1_000), 60_000);
+  assert.equal(remaining({ endsAt: 500, left: 0 }, 1_000), 0);
+});
+
 test("dock pins: toggle, newest first, max 3", () => {
-  const a = (pkg) => ({ pkg });
   let pins = [];
-  for (const p of ["a", "b", "c", "d"]) pins = togglePin(pins, a(p));
+  for (const p of ["a", "b", "c", "d"]) pins = togglePin(pins, { pkg: p });
   assert.deepEqual(pins.map((p) => p.pkg), ["d", "c", "b"]);
-  assert.deepEqual(togglePin(pins, a("c")).map((p) => p.pkg), ["d", "b"]);
+  assert.deepEqual(togglePin(pins, { pkg: "c" }).map((p) => p.pkg), ["d", "b"]);
 });

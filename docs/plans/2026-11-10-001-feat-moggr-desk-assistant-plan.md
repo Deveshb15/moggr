@@ -27,7 +27,7 @@ The user wants an extra screen on the desk that feels like CarPlay: a home grid,
 
 **Desk OS (launcher)**
 - R5. The phone boots straight into moggr as its default Home, in landscape, immersive, with the screen kept on while charging.
-- R14. A home grid shows the moggr apps as large tiles; each opens full-screen and returns home via the dock, a swipe, or Android back.
+- R14. A home grid shows the moggr apps (Music, Clock, Zoro, Dashboard, Weather, World Clock, Focus, Apps) as large tiles; each opens full-screen and returns home via the dock, a swipe, or Android back.
 - R15. A persistent left dock shows the time, the now-playing app, Hermes, and Home, like the CarPlay dock.
 - R16. The dock and an "Apps" tile can launch installed Android apps (e.g. Spotify, YouTube); pressing Home returns to moggr.
 - R17. If the droplet is unreachable, the launcher still shows a working clock and a retry state, never a browser error page.
@@ -36,11 +36,11 @@ The user wants an extra screen on the desk that feels like CarPlay: a home grid,
 **Apps**
 - R6. Dashboard shows time, Spotify, weather and the agent's last reply on one screen (the current deck).
 - R7. Music shows full-screen Now Playing with play/pause, next/prev, volume and the user's playlists, acting on the Mac's Spotify Connect device.
-- R19. Clock shows full-screen watch faces and a world clock (Mumbai, New York, London, Dubai) styled like the macOS widget.
-- R20. Weather shows Bangalore and Mumbai; Calendar shows the next events from Google Calendar.
+- R19. Clock shows full-screen desk-clock skins (Mono, Noir, Sand, Digital, Dots) changed by swiping; World Clock shows Mumbai, New York, London and Dubai like the macOS widget.
+- R20. Weather shows Bangalore and Mumbai with the next hours. Calendar and Mac screens were dropped by the user; Focus (Pomodoro) replaced them.
 
 **Voice and agent**
-- R8. Saying the wake word starts listening from any screen, including while another Android app is open.
+- R8. Saying the agent's name, "Zoro", starts listening from any screen, including while another Android app is open.
 - R9. Speech is transcribed on the droplet, answered by Hermes, and the reply is spoken on the phone.
 - R10. The Hermes app shows a transcript of what was heard and answered, with a text input fallback.
 - R11. Hermes can search and play Spotify, read the calendar and weather, control the Mac, and post to the desk.
@@ -85,7 +85,7 @@ The user wants an extra screen on the desk that feels like CarPlay: a home grid,
 - **Cron notifications go through the `notify_deck` tool, not cron delivery.** Hermes cron has no HTTP delivery target.
 
 **Voice**
-- **Wake word runs in a native foreground service.** It uses `foregroundServiceType=microphone`, onnxruntime-android, and the openWakeWord melspectrogram → embedding → `hey_jarvis` ONNX models. The browser can't hold the mic while Spotify or YouTube is in front, so this is the only way R8 holds.
+- **Wake word runs in a native foreground service.** It uses `foregroundServiceType=microphone`, onnxruntime-android, and the openWakeWord melspectrogram → embedding ONNX models plus the custom "Zoro" model from U14. The browser can't hold the mic while Spotify or YouTube is in front, so this is the only way R8 holds.
 - **Utterance capture and playback are native too.** After the wake word, the service records until Silero VAD reports silence (15 s cap). It posts audio to `/voice` and plays the returned TTS audio. Wake detection pauses during playback.
 - **STT/TTS stay on the droplet.** STT uses faster-whisper `large-v3-turbo` int8; TTS uses Kokoro. If a 5 s clip takes more than 2.5 s on the `c-4` droplet, resize the droplet or drop to `distil-large-v3`.
 
@@ -370,7 +370,7 @@ moggr/
 
 - **Goal:** Hands-free voice from any screen, including while other Android apps are open.
 - **Requirements:** R8, R9, R10
-- **Dependencies:** U6, U15
+- **Dependencies:** U6, U14, U15
 - **Files:**
   - `android/app/src/main/java/fun/devesh/moggr/VoiceService.kt`
   - `android/app/src/main/java/fun/devesh/moggr/WakeWord.kt`
@@ -495,11 +495,11 @@ moggr/
   - A reboot lands back in lock task.
   - The wake word works without permission prompts.
 
-### U14. Custom wake word and optional Telegram
+### U14. Train the "Zoro" wake word
 
-- **Goal:** Replace "hey jarvis" with a custom phrase and optionally reach Hermes away from the desk.
+- **Goal:** A custom openWakeWord model for "Zoro" (plus "hey Zoro" as a lower-false-alarm option), needed before U18 ships.
 - **Requirements:** R8
-- **Dependencies:** U18
+- **Dependencies:** none (Colab training run)
 - **Files:** `android/app/src/main/assets/models/`, `android/app/src/main/java/fun/devesh/moggr/WakeWord.kt`, `deploy/README.md`
 - **Approach:** Train "hey hermes" with the openWakeWord notebook, export ONNX, and swap it in behind a setting. Turn on Telegram only if wanted.
 - **Test scenarios:** the configured model loads, and a missing file falls back to `hey_jarvis`.

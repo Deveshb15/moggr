@@ -108,9 +108,10 @@ class Spotify:
                        "volume": (p.get("device") or {}).get("volume_percent")},
         }
 
-    async def playlists(self, limit: int = 6) -> list[dict]:
+    async def playlists(self, limit: int = 12) -> list[dict]:
         r = await self.api("GET", "/me/playlists", params={"limit": limit})
-        return [{"name": p["name"], "uri": p["uri"]} for p in r.json().get("items", []) if p]
+        return [{"name": p["name"], "uri": p["uri"], "image": ((p.get("images") or [{}])[0] or {}).get("url")}
+                for p in r.json().get("items", []) if p]
 
     async def target_device(self) -> dict:
         devices = (await self.api("GET", "/me/player/devices")).json().get("devices", [])

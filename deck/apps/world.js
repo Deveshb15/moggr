@@ -1,0 +1,11 @@
+import { h } from "../lib/icons.js";
+import { worldClocks } from "../lib/time.js";
+
+// The macOS-style four-city world clock, full screen.
+export function mount(el) {
+  const world = worldClocks("lg");
+  el.append(h("div", { className: "worldapp" }, world.el));
+  world.update();
+  const t = setInterval(() => world.update(), 1000);
+  return () => clearInterval(t);
+}

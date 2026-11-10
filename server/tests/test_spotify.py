@@ -110,3 +110,12 @@ def test_not_connected(tmp_path):
 def test_callback_rejects_forged_state(make_client):
     c = make_client()
     assert c.get("/spotify/callback?code=abc&state=nonce.badsig").status_code == 400
+
+
+def test_playlists_include_cover_art_and_tolerate_missing_images(tmp_path):
+    items = [{"name": "Focus", "uri": "spotify:playlist:a", "images": [{"url": "https://i/a.jpg"}]},
+             {"name": "Empty", "uri": "spotify:playlist:b", "images": None}, None]
+    sp, _ = make(tmp_path, {("GET", "/v1/me/playlists"): httpx.Response(200, json={"items": items})})
+    assert asyncio.run(sp.playlists()) == [
+        {"name": "Focus", "uri": "spotify:playlist:a", "image": "https://i/a.jpg"},
+        {"name": "Empty", "uri": "spotify:playlist:b", "image": None}]

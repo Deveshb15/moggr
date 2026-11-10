@@ -85,7 +85,10 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             if path == "/":
                 return FileResponse(deck / "unpaired.html", status_code=401)
             return JSONResponse({"error": "unpaired"}, 401)
-        return await call_next(request)
+        response = await call_next(request)
+        # Deck files change on every deploy; make the WebView revalidate instead of running stale code.
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     @app.get("/health")
     async def health():

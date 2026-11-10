@@ -1,5 +1,5 @@
 import { artBackdrop, h, html, icons } from "../lib/icons.js";
-import { progressMs, refreshPlaylists, spotifyDo, state, subscribe } from "../store.js";
+import { progressMs, refreshPlaylists, spotifyDo, state, subscribe, voice } from "../store.js";
 
 export const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
@@ -33,6 +33,14 @@ export function connectPrompt() {
     h("a", { className: "btn-primary", href: "/spotify/login", textContent: "Connect" }));
 }
 
+/** Playlist covers you can tap to start; used by the player shelf and the empty state. */
+function playlistCards(list, cls) {
+  return list.map((p) =>
+    h("button", { className: cls, onclick: () => spotifyDo("play", { uri: p.uri }) },
+      p.image ? h("img", { src: p.image, alt: "" }) : h("span", { className: "pl-blank" }, html(icons.music)),
+      h("span", { className: "pl-name", textContent: p.name })));
+}
+
 export function mount(el) {
   const bg = artBackdrop();
   const art = h("img", { className: "art-lg", alt: "" });
@@ -50,25 +58,44 @@ export function mount(el) {
       h("div", { className: "bar" }, fill), h("div", { className: "times" }, pos, dur),
       tr.el,
       h("div", { className: "shelf-head", textContent: "Your playlists" }), shelf));
-  el.append(bg.el, player);
+  // Nothing playing: no empty art box or dead controls, just a way to start something.
+  const idleShelf = h("div", { className: "idle-shelf" });
+  const idle = h("div", { className: "music-idle", hidden: true },
+    h("div", { className: "idle-head" },
+      h("div", {},
+        h("div", { className: "mono dim", textContent: "Music" }),
+        h("div", { className: "idle-title", textContent: "Nothing playing" }),
+        h("div", { className: "idle-sub", textContent: "Pick a playlist — it plays on your Mac." })),
+      h("button", { className: "btn-ghost", onclick: () => voice.talk() }, html(icons.mic), "Ask Zoro")),
+    idleShelf);
+  el.append(bg.el, player, idle);
 
-  let shelfKey = "";
+  let shelfKey = "", idleKey = "";
   const render = (s) => {
-    if (s.spotify && !s.spotify.connected) { bg.set(null); return player.replaceChildren(connectPrompt()); }
+    if (s.spotify && !s.spotify.connected) { bg.set(null); idle.hidden = true; return player.replaceChildren(connectPrompt()); }
     const np = s.spotify?.now;
+    const playing = !!np?.title;
+    player.hidden = !playing;
+    idle.hidden = playing;
+    const key = s.playlists.map((p) => p.uri).join();
+    if (!playing) {
+      bg.set(null);
+      if (key !== idleKey) {
+        idleKey = key;
+        idleShelf.replaceChildren(...(s.playlists.length ? playlistCards(s.playlists, "pl-lg")
+          : [h("div", { className: "empty", textContent: "Your playlists will show up here." })]));
+      }
+      return;
+    }
     bg.set(np?.art);
     title.textContent = np?.title || "Nothing playing";
     artist.textContent = np?.artist || s.spotify?.error || "Open Spotify on your Mac";
     device.textContent = np?.device?.name ? `Playing on ${np.device.name}` : "";
     if (np?.art) { if (art.src !== np.art) art.src = np.art; } else art.removeAttribute("src");
     tr.update(np);
-    const key = s.playlists.map((p) => p.uri).join();
     if (key !== shelfKey) {
       shelfKey = key;
-      shelf.replaceChildren(...s.playlists.map((p) =>
-        h("button", { className: "pl", onclick: () => spotifyDo("play", { uri: p.uri }) },
-          p.image ? h("img", { src: p.image, alt: "" }) : h("span", { className: "pl-blank" }, html(icons.music)),
-          h("span", { className: "pl-name", textContent: p.name }))));
+      shelf.replaceChildren(...playlistCards(s.playlists, "pl"));
     }
   };
   const tick = () => {

@@ -51,3 +51,9 @@ def test_mcp_requires_bearer_even_with_cookie(make_client):
     assert r.status_code == 200
     names = {t["name"] for t in r.json()["result"]["tools"]}
     assert {"spotify_now_playing", "spotify_control", "spotify_search_play"} <= names
+
+
+def test_deck_files_are_revalidated_not_cached(make_client):
+    c = make_client()
+    assert c.get("/app.js").headers["cache-control"] == "no-cache"
+    assert c.get("/").headers["cache-control"] == "no-cache"

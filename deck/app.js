@@ -1,6 +1,5 @@
 import * as apps from "./apps/apps.js";
 import * as clock from "./apps/clock.js";
-import * as dash from "./apps/dash.js";
 import * as focus from "./apps/focus.js";
 import * as home from "./apps/home.js";
 import * as launcher from "./apps/launcher.js";
@@ -13,7 +12,7 @@ import { backTarget, routeFromHash } from "./lib/route.js";
 import { hhmm } from "./lib/time.js";
 import { native, start, subscribe, voice } from "./store.js";
 
-const APPS = { home, music, clock, zoro, dash, weather, world, focus, apps, launcher };
+const APPS = { home, music, clock, zoro, weather, world, focus, apps, launcher };
 const view = document.getElementById("view");
 let route = null;
 let cleanup = null;

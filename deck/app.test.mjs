@@ -32,7 +32,7 @@ test("day comparison survives month boundaries", () => {
 
 test("routing: new apps resolve, removed ones fall back home, back never leaves home", () => {
   for (const r of ["zoro", "world", "focus", "music", "launcher"]) assert.equal(routeFromHash(`#/${r}`), r);
-  for (const r of ["hermes", "calendar", "mac", "constructor", ""]) assert.equal(routeFromHash(`#/${r}`), "home");
+  for (const r of ["hermes", "calendar", "mac", "dash", "constructor", ""]) assert.equal(routeFromHash(`#/${r}`), "home");
   assert.equal(backTarget("clock"), "home");
   assert.equal(backTarget("home"), null);
 });
@@ -138,11 +138,11 @@ test("focus can be driven by voice and Zoro: start with minutes, pause, stop", (
 test("deck commands: open validates the app, focus start also opens Focus", async () => {
   const { runCommand } = await import("./store.js");
   const went = [];
-  runCommand({ action: "open", app: "dash" }, (a) => went.push(a));
+  runCommand({ action: "open", app: "music" }, (a) => went.push(a));
   runCommand({ action: "open", app: "../evil" }, (a) => went.push(a));
   runCommand({ action: "focus", op: "start", minutes: 5 }, (a) => went.push(a));
   runCommand({ action: "focus", op: "stop" }, (a) => went.push(a));
-  assert.deepEqual(went, ["dash", "focus"]);
+  assert.deepEqual(went, ["music", "focus"]);
 });
 
 test("voice stream: NDJSON lines split across network chunks still parse", async () => {

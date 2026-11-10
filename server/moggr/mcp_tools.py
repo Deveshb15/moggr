@@ -5,7 +5,7 @@ from .events import Hub
 from .spotify import Spotify, SpotifyError
 from .weather import Weather
 
-DECK_APPS = ["home", "music", "clock", "zoro", "dash", "weather", "world", "focus", "apps", "launcher"]
+DECK_APPS = ["home", "music", "clock", "zoro", "weather", "world", "focus", "apps", "launcher"]
 
 
 def build(spotify: Spotify, weather: Weather, hub: Hub) -> MCPServer:
@@ -15,7 +15,7 @@ def build(spotify: Spotify, weather: Weather, hub: Hub) -> MCPServer:
 
     @mcp.tool()
     async def deck_open(app: str) -> str:
-        """Open an app on the desk screen. app: home, music (now playing), clock, zoro (chat), dash (dashboard),
+        """Open an app on the desk screen. app: home, music (now playing), clock, zoro (chat),
         weather, world (world clocks), focus (focus timer), apps (Android apps), launcher (all apps)."""
         if app not in DECK_APPS:
             return f"error: app must be one of {DECK_APPS}"

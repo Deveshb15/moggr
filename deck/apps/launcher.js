@@ -2,7 +2,7 @@ import { h, html, icons } from "../lib/icons.js";
 import { orb } from "./zoro.js";
 
 export const TILES = [
-  ["music", "Music"], ["clock", "Clock"], ["zoro", "Zoro"], ["dash", "Dashboard"],
+  ["music", "Music"], ["clock", "Clock"], ["zoro", "Zoro"],
   ["weather", "Weather"], ["world", "World"], ["focus", "Focus"], ["apps", "Android"],
 ];
 

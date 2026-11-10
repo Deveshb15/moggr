@@ -15,7 +15,7 @@ MAX_SPOKEN = 700  # characters; long answers stay on screen, only the start is r
 CHUNK = 160       # characters per synthesized piece; Kokoro runs ~2.4x real time on 4 vCPU
 # Biases Whisper toward the names it hears most here (otherwise "Zoro" comes out as "Zorro").
 VOCAB = "Zoro, Spotify, lo-fi, Mumbai, Bangalore."
-KEYWORDS = ["Zoro", "Spotify", "lo-fi", "Mumbai", "Bangalore", "dashboard", "focus"]
+KEYWORDS = ["Zoro", "Spotify", "lo-fi", "Mumbai", "Bangalore", "focus"]
 HINT_WORDS = set(re.findall(r"[a-z]+", " ".join(KEYWORDS).lower() + " " + VOCAB.lower()))
 OPENAI_STT = "https://api.openai.com/v1/audio/transcriptions"
 

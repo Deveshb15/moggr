@@ -56,7 +56,7 @@ def test_fast_lane_command_skips_hermes(make_client):
     _, lines = turn(c)
     assert lines == [{"type": "heard", "text": "Open the dashboard."},
                      {"type": "done", "reply": "", "earcon": True, "end": True}]
-    assert ("deck.command", {"action": "open", "app": "dash"}) in published
+    assert ("deck.command", {"action": "open", "app": "home"}) in published
     assert calls == []
 
 
@@ -176,7 +176,7 @@ def test_whisper_phantom_thank_you_is_dropped():
     assert clean_transcript("What's the time in Mumbai? Thank you.") == "What's the time in Mumbai?"
     assert clean_transcript("Thank you for the help with the playlist") == "Thank you for the help with the playlist"
     assert clean_transcript("Play some lo-fi") == "Play some lo-fi"
-    assert clean_transcript("Zoro, Spotify, lo-fi, Mumbai, Bangalore, dashboard, focus.") == ""  # echoed hint list
+    assert clean_transcript("Zoro, Spotify, lo-fi, Mumbai, Bangalore, focus.") == ""  # echoed hint list
     assert clean_transcript("Huh?") == ""
     assert clean_transcript("Focus.") == "Focus."
     assert clean_transcript("Open the dashboard") == "Open the dashboard"

@@ -25,7 +25,7 @@ from moggr.spotify import SpotifyError
     ("Play lo-fi beats", ("play", "lo fi beats")),
     ("Put on Blinding Lights by The Weeknd", ("play", "blinding lights by the weeknd")),
     ("Play some jazz on Spotify", ("play", "jazz")),
-    ("Open the dashboard", ("open", "dash")),
+    ("Open the dashboard", ("open", "home")),
     ("Show me the world clock", ("open", "world")),
     ("Zoro, go to music", ("open", "music")),
     ("Start focus for 50 minutes", ("focus", ("start", 50))),
@@ -101,8 +101,8 @@ def test_stop_pauses_music_only_as_the_first_turn():
 
 
 def test_commands_end_with_a_chime_and_deck_commands_are_published():
-    res, _, pub = run(("open", "dash"))
-    assert res == {"earcon": True, "end": True} and pub == [("deck.command", {"action": "open", "app": "dash"})]
+    res, _, pub = run(("open", "music"))
+    assert res == {"earcon": True, "end": True} and pub == [("deck.command", {"action": "open", "app": "music"})]
     _, _, pub = run(("focus", ("start", 50)))
     assert pub == [("deck.command", {"action": "focus", "op": "start", "minutes": 50})]
     res, sp, _ = run(("play", "blinding lights"))

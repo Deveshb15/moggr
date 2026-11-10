@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 # Spoken name -> deck app (deck/lib/route.js APP_NAMES).
 APPS = {
     "home": "home", "home screen": "home", "music": "music", "spotify": "music", "player": "music",
-    "clock": "clock", "clocks": "clock", "zoro": "zoro", "dashboard": "dash", "dash": "dash",
+    "clock": "clock", "clocks": "clock", "zoro": "zoro", "dashboard": "home",
     "weather": "weather", "world clock": "world", "world clocks": "world", "world time": "world",
     "focus": "focus", "focus timer": "focus", "timer": "focus", "apps": "apps", "android apps": "apps",
     "all apps": "launcher", "launcher": "launcher",

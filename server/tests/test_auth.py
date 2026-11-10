@@ -64,10 +64,10 @@ def test_hermes_can_drive_the_deck(make_client):
     def call(name, **args):
         body = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}}
         return c.post("/mcp/", json=body, headers=hdrs).json()["result"]["content"][0]["text"]
-    assert call("deck_open", app="dash") == "ok"
+    assert call("deck_open", app="music") == "ok"
     assert call("deck_open", app="bogus").startswith("error")
     assert call("deck_focus", action="start", minutes=500) == "ok"
-    assert published == [("deck.command", {"action": "open", "app": "dash"}),
+    assert published == [("deck.command", {"action": "open", "app": "music"}),
                          ("deck.command", {"action": "focus", "op": "start", "minutes": 180})]
 
 

@@ -194,3 +194,19 @@ test("barge-in on real phone traces: Zoro's own echo never interrupts, your voic
   const noNs = await replay(DOUBLE_TALK_NO_NS);
   assert.ok(noNs >= 26 && noNs <= 31, `interrupted at ${noNs}`); // the 0.025 spike at playback start is ignored
 });
+
+test("Spotify controls update the screen before Spotify answers", async () => {
+  const { optimistic } = await import("./store.js");
+  const np = { is_playing: true, progress_ms: 1000, duration_ms: 200_000, device: { volume: 40 }, shuffle: false };
+  assert.equal(optimistic(np, "toggle"), "pause"); // explicit action, no server-side lookup
+  assert.equal(np.is_playing, false);
+  assert.equal(optimistic(np, "toggle"), "play");
+  assert.equal(np.is_playing, true);
+  optimistic(np, "next");
+  assert.equal(np.progress_ms, 0);
+  optimistic(np, "volume", { value: 70 });
+  assert.equal(np.device.volume, 70);
+  optimistic(np, "shuffle", { value: true });
+  assert.equal(np.shuffle, true);
+  assert.equal(optimistic(null, "toggle"), "toggle"); // nothing known: let the server decide
+});

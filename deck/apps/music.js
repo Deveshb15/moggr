@@ -34,7 +34,7 @@ export function connectPrompt() {
 }
 
 /** Playlist covers you can tap to start; used by the player shelf and the empty state. */
-function playlistCards(list, cls) {
+export function playlistCards(list, cls) {
   return list.map((p) =>
     h("button", { className: cls, onclick: () => spotifyDo("play", { uri: p.uri }) },
       p.image ? h("img", { src: p.image, alt: "" }) : h("span", { className: "pl-blank" }, html(icons.music)),

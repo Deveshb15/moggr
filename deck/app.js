@@ -50,7 +50,7 @@ const zoroBtn = h("button", { className: "dock-btn dock-zoro", ariaLabel: "Talk 
 const pillOrb = zoro.orb("xs");
 const pillText = h("span", { className: "pill-text" });
 const pill = h("a", { className: "voice-pill", href: "#/zoro", hidden: true }, pillOrb, pillText);
-let pillTimer;
+let pillTimer, pillKey = "", pillDismissed = false;
 const dock = h("nav", { className: "dock" },
   dockTime, nowBtn, zoroBtn, dockBtn("launcher", "All apps", html(icons.apps)), pins,
   h("div", { className: "dock-spacer" }), dockBtn("home", "Home", html(icons.house)));
@@ -71,13 +71,38 @@ subscribe((s) => {
     o.classList.toggle("listening", v === "listening");
     o.classList.toggle("speaking", v === "speaking");
   }
-  // Floating caption so a voice turn works from any screen; it fades a few seconds after Zoro finishes.
+  // Floating caption so a voice turn works from any screen. It goes away shortly after Zoro finishes, or when
+  // swiped. Only react to voice changes: other state (Spotify polls every few seconds) must not re-arm the timer.
+  const key = `${v}|${s.voice.heard}|${s.voice.caption}`;
+  if (key === pillKey) return;
+  if (v === "listening" && !pillKey.startsWith("listening")) pillDismissed = false; // a new turn shows it again
+  pillKey = key;
   pillText.textContent = v === "listening" ? "Listening…" : v === "thinking" ? s.voice.heard || "Thinking…" : s.voice.caption || "";
   clearTimeout(pillTimer);
-  if (v !== "idle") pill.hidden = false;
-  else if (s.voice.caption) { pill.hidden = false; pillTimer = setTimeout(() => (pill.hidden = true), 5000); }
-  else pill.hidden = true;
+  pill.hidden = pillDismissed || (v === "idle" && !s.voice.caption);
+  if (v === "idle") pillTimer = setTimeout(() => (pill.hidden = true), 2500);
 });
+
+// Swipe the pill sideways or down to dismiss it; a plain tap still opens Zoro.
+let pillDrag = null;
+pill.addEventListener("pointerdown", (e) => { pillDrag = { x: e.clientX, y: e.clientY, moved: false }; pill.setPointerCapture(e.pointerId); });
+pill.addEventListener("pointermove", (e) => {
+  if (!pillDrag) return;
+  const dx = e.clientX - pillDrag.x, dy = Math.max(0, e.clientY - pillDrag.y);
+  if (Math.abs(dx) > 8 || dy > 8) pillDrag.moved = true;
+  pill.style.setProperty("--dx", `${dx}px`);
+  pill.style.setProperty("--dy", `${dy}px`);
+  pill.style.opacity = String(1 - Math.min(0.8, Math.max(Math.abs(dx), dy * 2) / 200));
+});
+const pillRelease = (e) => {
+  if (!pillDrag) return;
+  const dx = e.clientX - pillDrag.x, dy = e.clientY - pillDrag.y;
+  if (e.type === "pointerup" && (Math.abs(dx) > 70 || dy > 36)) { pillDismissed = true; pill.hidden = true; }
+  pill.style.removeProperty("--dx"); pill.style.removeProperty("--dy"); pill.style.opacity = "";
+};
+pill.addEventListener("pointerup", pillRelease);
+pill.addEventListener("pointercancel", pillRelease); // e.g. a system gesture took over: snap back
+pill.addEventListener("click", (e) => { if (pillDrag?.moved) e.preventDefault(); pillDrag = null; });
 
 // While Zoro is thinking or talking, a tap anywhere stops it instantly, and that tap does nothing else.
 // (Voice barge-in is unreliable on the Moto: its call-mode echo canceller mutes your voice during playback.)

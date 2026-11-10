@@ -40,12 +40,24 @@ export async function api(path, opts = {}) {
 }
 export const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
 
+let holdUntil = 0, endTimer;
+/** Poll Spotify. Right after a tap, keep the optimistic play/pause: Spotify can report the old state for ~1-2 s. */
 export async function refreshSpotify() {
   if (document.hidden) return;
   try {
-    state.spotify = await (await api("/api/spotify")).json();
+    const fresh = await (await api("/api/spotify")).json();
+    const mine = state.spotify?.now;
+    if (Date.now() < holdUntil && mine && fresh.now) {
+      fresh.now.is_playing = mine.is_playing;
+      if (fresh.now.title === mine.title) fresh.now.progress_ms = progressMs();
+    }
+    state.spotify = fresh;
     state.spotifyAt = Date.now();
     emit();
+    // Refresh the moment the song should end, so the next one shows up without waiting for a poll.
+    const np = fresh.now;
+    clearTimeout(endTimer);
+    if (np?.is_playing && np.duration_ms) endTimer = setTimeout(refreshSpotify, Math.max(500, np.duration_ms - np.progress_ms + 400));
   } catch {}
 }
 
@@ -65,18 +77,38 @@ export async function refreshWeather() {
   emit();
 }
 
+/** Apply a control on screen first (optimistic), then tell Spotify; a failure snaps back to the real state. */
+export function optimistic(np, action, body = {}, now = Date.now()) {
+  if (!np) return action;
+  if (action === "toggle") action = np.is_playing ? "pause" : "play"; // explicit: saves the server a lookup
+  if (action === "play" || action === "pause") {
+    np.progress_ms = progressMs(now); // freeze or resume the bar where it is
+    np.is_playing = action === "play" || !!body.uri;
+  } else if (action === "next" || action === "previous") np.progress_ms = 0;
+  else if (action === "volume" && np.device) np.device.volume = body.value;
+  else if (action === "shuffle") np.shuffle = !!body.value;
+  return action;
+}
+
 export async function spotifyDo(action, body) {
   native?.haptic();
+  if (state.spotify?.now) {
+    action = optimistic(state.spotify.now, action, body);
+    state.spotifyAt = Date.now();
+    holdUntil = Date.now() + 2500;
+    emit();
+  }
   const r = await post(`/api/spotify/${action}`, body);
-  if (!r.ok) toast((await r.json()).error || "Spotify error");
-  setTimeout(refreshSpotify, 400);
+  if (!r.ok) { holdUntil = 0; toast((await r.json()).error || "Spotify error"); }
+  refreshSpotify();
+  setTimeout(refreshSpotify, 1200); // a new track's title and art arrive a moment later
 }
 
 /** Current playback position, interpolated between polls. */
-export function progressMs() {
+export function progressMs(now = Date.now()) {
   const np = state.spotify?.now;
   if (!np?.duration_ms) return 0;
-  return Math.min(np.duration_ms, np.progress_ms + (np.is_playing ? Date.now() - state.spotifyAt : 0));
+  return Math.min(np.duration_ms, np.progress_ms + (np.is_playing ? now - state.spotifyAt : 0));
 }
 
 /** Voice turns with Zoro. talk() is wired to the orb (and later the "Zoro" wake word). */
@@ -124,6 +156,7 @@ function connectEvents() {
       state.busy = false;
       if (state.transcript.at(-1)?.role !== "assistant") push("assistant", ev.text);
       setTimeout(refreshSpotify, 300); // the agent may have changed playback
+      setTimeout(refreshSpotify, 1500);
     } else if (ev.type === "transcript.error") {
       state.busy = false;
       push("error", "Hermes didn't answer — try again.");
@@ -135,7 +168,7 @@ function connectEvents() {
 }
 
 export function start() {
-  refreshSpotify(); setInterval(refreshSpotify, 3000);
+  refreshSpotify(); setInterval(refreshSpotify, 2000);
   refreshPlaylists(); setInterval(refreshPlaylists, 10 * 60 * 1000);
   refreshWeather(); setInterval(refreshWeather, 10 * 60 * 1000);
   document.addEventListener("visibilitychange", refreshSpotify);

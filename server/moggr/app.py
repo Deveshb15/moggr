@@ -127,6 +127,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     async def voice_turn(request: Request):
         """Raw audio body (webm/opus from the deck) -> text -> Zoro. The deck then fetches /api/speak per chunk."""
         audio = await request.body()
+        if len(audio) < 1000:  # an empty or cut-off recording: treat as silence
+            return {"text": "", "no_speech": True}
         if len(audio) > MAX_AUDIO:
             return JSONResponse({"error": "too long"}, 413)
         if chat_lock.locked():

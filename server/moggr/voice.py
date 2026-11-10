@@ -17,6 +17,18 @@ CHUNK = 160       # characters per synthesized piece; Kokoro runs ~2.4x real tim
 VOCAB = "Zoro, Spotify, lo-fi, Mumbai, Bangalore."
 
 
+# Phrases Whisper invents on silence or noise (a well-known quirk); never a real request on their own.
+HALLUCINATIONS = {"thank you", "thank you so much", "thanks", "thanks for watching", "thank you for watching", "you"}
+
+
+def clean_transcript(text: str) -> str:
+    """Drop Whisper's phantom 'thank you' when it's the whole transcript or tacked onto the end."""
+    norm = lambda t: re.sub(r"[^a-z ]", "", t.lower()).strip()
+    if norm(text) in HALLUCINATIONS:
+        return ""
+    return re.sub(r"\s*(thank you|thanks for watching)[.!]?\s*$", "", text, flags=re.I).strip() or text
+
+
 def speakable(text: str) -> str:
     """Strip markdown and links so TTS doesn't read symbols aloud; cap the length at a sentence."""
     t = re.sub(r"```.*?```", " ", text, flags=re.S)
@@ -79,8 +91,8 @@ class Voice:
         with self._lock:
             t = time.perf_counter()
             segments, _ = self._stt().transcribe(io.BytesIO(audio), language="en", beam_size=1, vad_filter=True,
-                                                    initial_prompt=VOCAB)
-            text = " ".join(s.text.strip() for s in segments).strip()
+                                                    initial_prompt=VOCAB, condition_on_previous_text=False)
+            text = clean_transcript(" ".join(s.text.strip() for s in segments).strip())
             log.info("stt %.2fs: %r", time.perf_counter() - t, text[:80])
             return text
 

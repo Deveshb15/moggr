@@ -74,3 +74,49 @@ test("voice activity: waits, ends after silence, cancels when nobody speaks, cap
   assert.equal(vadStep({ elapsed: VAD.maxLength, heardSpeechAt: 800, lastLoudAt: VAD.maxLength - 10 }), "stop");
   assert.ok(isLoud(0.1, 0.01) && !isLoud(0.015, 0.001) && !isLoud(0.045, 0.02));
 });
+
+test("barge-in: only sustained speech above Zoro's echo interrupts", async () => {
+  const { bargeStep, BARGE, vadStep, FOLLOW_UP_MS } = await import("./lib/voice.js");
+  const echoFloor = 0.05;
+  let s = bargeStep({ rms: 0.08, echoFloor, loudSince: null, now: 1000 }); // echo-level: ignored
+  assert.deepEqual(s, { loudSince: null, barge: false });
+  s = bargeStep({ rms: 0.2, echoFloor, loudSince: null, now: 1000 });
+  assert.equal(s.barge, false);
+  s = bargeStep({ rms: 0.2, echoFloor, loudSince: s.loudSince, now: 1000 + BARGE.holdMs - 1 });
+  assert.equal(s.barge, false);
+  s = bargeStep({ rms: 0.2, echoFloor, loudSince: s.loudSince, now: 1000 + BARGE.holdMs });
+  assert.equal(s.barge, true);
+  // a dip resets the hold: a cough or clap doesn't stop Zoro
+  assert.equal(bargeStep({ rms: 0.01, echoFloor, loudSince: 1000, now: 1100 }).loudSince, null);
+  // follow-up window waits longer for you to start talking
+  assert.equal(vadStep({ elapsed: 6500, heardSpeechAt: null, lastLoudAt: 0, noSpeechTimeout: FOLLOW_UP_MS }), "wait");
+});
+
+test("barge-in survives the quiet gaps between syllables (real speech from the phone's mic)", async () => {
+  const { bargeStep, smooth } = await import("./lib/voice.js");
+  // mic levels measured on the Moto while the Mac said "Stop, stop…" over Zoro (50 ms apart)
+  const speech = [0.009, 0.051, 0.001, 0.009, 0.082, 0.004, 0.001, 0.052, 0.09, 0.0];
+  let level = 0, loudSince = null, barged = false;
+  speech.forEach((rms, i) => {
+    level = smooth(level, rms);
+    const s = bargeStep({ rms: level, echoFloor: 0.003, loudSince, now: i * 50 });
+    loudSince = s.loudSince; barged ||= s.barge;
+  });
+  assert.ok(barged);
+  // Zoro's own echo (cancelled to ~0 on this phone) never interrupts it
+  level = 0; loudSince = null; barged = false;
+  [0.002, 0.001, 0.003, 0.0, 0.002, 0.001, 0.003, 0.002].forEach((rms, i) => {
+    level = smooth(level, rms);
+    const s = bargeStep({ rms: level, echoFloor: 0.003, loudSince, now: i * 50 });
+    loudSince = s.loudSince; barged ||= s.barge;
+  });
+  assert.ok(!barged);
+});
+
+test("follow-up windows never send room noise without clear speech", async () => {
+  const { vadStep, FOLLOW_UP_MS, VAD } = await import("./lib/voice.js");
+  const noisy = { elapsed: FOLLOW_UP_MS, heardSpeechAt: null, lastLoudAt: 0, maxLevel: 0.08, noSpeechTimeout: FOLLOW_UP_MS };
+  assert.equal(vadStep({ ...noisy, strict: true }), "cancel");
+  assert.equal(vadStep(noisy), "stop"); // a turn you started yourself still sends it
+  assert.equal(vadStep({ elapsed: VAD.maxLength, heardSpeechAt: null, lastLoudAt: 0, maxLevel: 0.08, strict: true }), "cancel");
+});

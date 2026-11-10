@@ -1,6 +1,6 @@
 import httpx
 
-from moggr.voice import CHUNK, chunks, speakable
+from moggr.voice import CHUNK, chunks, clean_transcript, speakable
 
 from .conftest import sse
 
@@ -32,7 +32,7 @@ def test_voice_turn_transcribes_answers_and_returns_chunks(make_client):
     c = make_client(hermes_ok(calls), voice=FakeVoice())
     events = []
     c.app.state.hub.publish = lambda type, **d: events.append(type)
-    body = c.post("/api/voice", content=b"opus-bytes", headers={"Content-Type": "audio/webm"}).json()
+    body = c.post("/api/voice", content=b"o" * 2000, headers={"Content-Type": "audio/webm"}).json()
     assert body == {"text": "what time is it", "reply": "It's five. Want music?", "speak": ["It's five.", "Want music?"]}
     assert len(calls) == 1
     assert events == ["transcript.user", "transcript.delta", "transcript.done"]
@@ -50,12 +50,12 @@ def test_speak_returns_wav_and_fails_soft(make_client):
 def test_silence_never_reaches_zoro(make_client):
     calls = []
     c = make_client(hermes_ok(calls), voice=FakeVoice(heard=""))
-    assert c.post("/api/voice", content=b"x").json() == {"text": "", "no_speech": True}
+    assert c.post("/api/voice", content=b"x" * 2000).json() == {"text": "", "no_speech": True}
     assert calls == []
 
 
 def test_zoro_failure_is_reported(make_client):
-    r = make_client(lambda r: httpx.Response(502), voice=FakeVoice()).post("/api/voice", content=b"x")
+    r = make_client(lambda r: httpx.Response(502), voice=FakeVoice()).post("/api/voice", content=b"x" * 2000)
     assert r.status_code == 502 and r.json()["text"] == "what time is it"
 
 
@@ -64,6 +64,7 @@ def test_limits_and_auth(make_client):
     assert c.post("/api/voice", content=b"x" * 2_000_001).status_code == 413
     unpaired = make_client(paired=False, voice=FakeVoice())
     assert unpaired.post("/api/voice", content=b"x").status_code == 401
+    assert c.post("/api/voice", content=b"").json() == {"text": "", "no_speech": True}
     assert unpaired.post("/api/speak", json={"text": "hi"}).status_code == 401
 
 
@@ -81,3 +82,11 @@ def test_chunks_first_sentence_alone_then_grouped():
     assert all(len(p) <= CHUNK for p in parts[1:])
     assert " ".join(parts) == speakable(text)
     assert chunks("") == [] and chunks("**") == []
+
+
+def test_whisper_phantom_thank_you_is_dropped():
+    assert clean_transcript("Thank you.") == ""
+    assert clean_transcript(" thanks for watching!") == ""
+    assert clean_transcript("What's the time in Mumbai? Thank you.") == "What's the time in Mumbai?"
+    assert clean_transcript("Thank you for the help with the playlist") == "Thank you for the help with the playlist"
+    assert clean_transcript("Play some lo-fi") == "Play some lo-fi"

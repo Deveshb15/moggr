@@ -1,10 +1,26 @@
 """Client for the Hermes API server (loopback only; the browser never sees the key)."""
 import json
+import time
 from collections.abc import AsyncIterator
 
 import httpx
 
-CONVERSATION = "desk"
+IDLE_RESET = 30 * 60  # seconds of quiet before the desk starts a fresh Hermes conversation
+
+
+class Session:
+    """The Hermes conversation the desk talks in. A long-lived one makes every turn re-read its whole history
+    (79 messages, ~26k tokens, +1.5 s per turn), so a new one starts after IDLE_RESET of quiet.
+    Long-term facts survive in Hermes's memory tool."""
+    def __init__(self, clock=time.time):
+        self._clock, self._last, self.id = clock, 0.0, ""
+
+    def current(self) -> str:
+        now = self._clock()
+        if not self.id or now - self._last > IDLE_RESET:
+            self.id = "desk-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
+        self._last = now
+        return self.id
 
 
 class HermesError(Exception):
@@ -30,9 +46,10 @@ async def parse_sse(lines: AsyncIterator[str]) -> AsyncIterator[str]:
             raise HermesError(json.dumps(event)[:300])
 
 
-async def stream_reply(client: httpx.AsyncClient, url: str, key: str, text: str) -> AsyncIterator[str]:
-    body = {"model": "hermes-agent", "input": text, "conversation": CONVERSATION, "stream": True}
-    headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": CONVERSATION}
+async def stream_reply(client: httpx.AsyncClient, url: str, key: str, text: str,
+                       session: str = "desk") -> AsyncIterator[str]:
+    body = {"model": "hermes-agent", "input": text, "conversation": session, "stream": True}
+    headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": session}
     try:
         async with client.stream("POST", f"{url}/v1/responses", json=body, headers=headers,
                                  timeout=httpx.Timeout(300, connect=5)) as r:

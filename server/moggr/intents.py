@@ -1,0 +1,144 @@
+"""Fast lane: clear desk commands handled by moggr itself, without a Hermes round-trip.
+
+match() only accepts whole utterances of a known shape; anything else (or anything compound) returns None
+and goes to Hermes. A missed match costs a few seconds; a wrong match does the wrong thing, so stay narrow.
+"""
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+# Spoken name -> deck app (deck/lib/route.js APP_NAMES).
+APPS = {
+    "home": "home", "home screen": "home", "music": "music", "spotify": "music", "player": "music",
+    "clock": "clock", "clocks": "clock", "zoro": "zoro", "dashboard": "dash", "dash": "dash",
+    "weather": "weather", "world clock": "world", "world clocks": "world", "world time": "world",
+    "focus": "focus", "focus timer": "focus", "timer": "focus", "apps": "apps", "android apps": "apps",
+    "all apps": "launcher", "launcher": "launcher",
+}
+# Cities for "time in X" (the deck's world clocks plus a few common ones).
+ZONES = {
+    "here": "Asia/Kolkata", "bangalore": "Asia/Kolkata", "bengaluru": "Asia/Kolkata", "mumbai": "Asia/Kolkata",
+    "india": "Asia/Kolkata", "delhi": "Asia/Kolkata", "new york": "America/New_York", "london": "Europe/London",
+    "dubai": "Asia/Dubai", "san francisco": "America/Los_Angeles", "singapore": "Asia/Singapore",
+    "tokyo": "Asia/Tokyo",
+}
+WORDS = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "twenty five": 25, "thirty": 30, "forty": 40,
+         "forty five": 45, "fifty": 50, "sixty": 60, "an hour": 60, "one hour": 60, "half an hour": 30}
+STEP = 15  # volume change for "louder" / "quieter"
+
+_END = r"(ok |okay )?(stop|cancel|never ?mind|nothing|forget it|that'?s (all|it)|be quiet|quiet|shut up|enough|stop talking)"
+_MIN = r"(\d{1,3}|" + "|".join(sorted(WORDS, key=len, reverse=True)) + r")"
+
+
+def _minutes(s: str | None) -> int | None:
+    if not s:
+        return None
+    n = int(s) if s.isdigit() else WORDS[s]
+    return max(1, min(n, 180))
+
+
+def normalize(text: str) -> str:
+    t = text.lower().replace("’", "'")
+    t = re.sub(r"[^a-z0-9' ]+", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"^((hey|hi|ok|okay) )?(zoro|zorro|soro)\b ?", "", t)  # the wake word often lands in the transcript
+    t = re.sub(r"^(please |can you |could you |would you )+", "", t)
+    return re.sub(r" please$", "", t).strip()
+
+
+def match(text: str) -> tuple | None:
+    """Return (kind, arg) for a clear command, else None. Kinds: end, pause, resume, next, previous,
+    volume, louder, quieter, play, open, focus, weather, time."""
+    t = normalize(text)
+    if not t or re.search(r"\b(and|then|also|after that|but)\b", t):
+        return None  # compound or chatty: let Hermes handle it
+    if re.fullmatch(_END, t):
+        return ("end", None)
+    if re.fullmatch(r"(pause|pause( the)? (music|song|spotify)|stop( the)? (music|song|spotify))", t):
+        return ("pause", None)
+    if re.fullmatch(r"(resume|unpause|continue|play|resume( the)? music|play( the)? music|play spotify|keep playing)", t):
+        return ("resume", None)
+    if re.fullmatch(r"(next|skip|skip it|skip this( one)?|(play )?(the )?next (song|track|one)|skip( this| the)? (song|track))", t):
+        return ("next", None)
+    if re.fullmatch(r"(previous|(play )?(the )?previous (song|track|one)|(play )?(the )?last (song|track)|go back a (song|track))", t):
+        return ("previous", None)
+    if m := re.fullmatch(r"(set )?(the )?volume (to )?(\d{1,3})( percent)?", t):
+        return ("volume", min(100, int(m[4])))
+    if re.fullmatch(r"(louder|turn it up|volume up|turn up( the)? (music|volume)|turn( the)? (music|volume) up)", t):
+        return ("louder", STEP)
+    if re.fullmatch(r"(quieter|softer|turn it down|volume down|turn down( the)? (music|volume)|turn( the)? (music|volume) down)", t):
+        return ("quieter", STEP)
+    if m := re.fullmatch(r"(start|begin|stop|end|cancel|reset|pause|resume) (a |the |my )?(focus|focus session|focus timer|timer|deep work)( for " + _MIN + r" minutes?| for " + _MIN + r")?", t):
+        op = {"begin": "start", "end": "stop", "cancel": "stop", "reset": "stop", "resume": "start"}.get(m[1], m[1])
+        return ("focus", (op, _minutes(m[5] or m[6]) if op == "start" else None))
+    if m := re.fullmatch(r"(start )?(a |an )?" + _MIN + r" minutes? (focus|timer|focus session)", t):
+        return ("focus", ("start", _minutes(m[3])))
+    if m := re.fullmatch(r"focus( for " + _MIN + r" minutes?)?", t):
+        return ("focus", ("start", _minutes(m[2])))
+    if m := re.fullmatch(r"(open|show( me)?|go to|switch to|take me to|launch) (the |my )?(.+?)( app| screen| page)?", t):
+        return ("open", APPS[m[4]]) if m[4] in APPS else None
+    if m := re.fullmatch(r"(what'?s |what is |how'?s |how is )?(the )?weather( like)?( (in|at) (bangalore|bengaluru|mumbai))?( (today|now|right now|outside))?", t):
+        return ("weather", "Mumbai" if m[6] == "mumbai" else "Bangalore")
+    if m := re.fullmatch(r"(what time is it|what'?s the time|what is the time|time|current time|tell me the time)( (in|at) (.+?))?( (right )?now)?", t):
+        place = m[4] or "here"
+        return ("time", place) if place in ZONES else None
+    if m := re.fullmatch(r"(play|put on|play me|queue up) (some |the |a |my )?(.+?)( on spotify)?", t):
+        q = m[3]
+        if q in ("music", "spotify", "it", "something", "anything", "a song", "songs"):
+            return ("resume", None) if q in ("music", "spotify", "it") else None
+        return ("play", q)
+    return None
+
+
+def spoken_time(place: str, now: datetime | None = None) -> str:
+    now = (now or datetime.now(ZoneInfo("UTC"))).astimezone(ZoneInfo(ZONES[place]))
+    clock = now.strftime("%-I:%M %p")
+    return f"It's {clock}." if place == "here" else f"It's {clock} in {place.title()}."
+
+
+async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool) -> dict:
+    """Carry out a matched command. Returns {"say": text?, "earcon": bool?, "end": bool}:
+    commands end the conversation (a chime, or a short spoken confirmation); questions keep it open."""
+    from .spotify import SpotifyError
+    kind, arg = intent
+    try:
+        if kind == "end":
+            # "Hey Zoro, stop" with music on means the music; mid-conversation it means Zoro.
+            try:
+                if not follow_up and ((await spotify.now_playing()) or {}).get("is_playing"):
+                    await spotify.control("pause")
+            except SpotifyError:
+                pass  # no music to stop: just end quietly
+            return {"end": True}
+        if kind in ("pause", "next", "previous"):
+            await spotify.control(kind)
+            return {"earcon": True, "end": True}
+        if kind == "resume":
+            await spotify.control("play")
+            return {"earcon": True, "end": True}
+        if kind == "volume":
+            await spotify.set_volume(arg)
+            return {"earcon": True, "end": True}
+        if kind in ("louder", "quieter"):
+            await spotify.nudge_volume(arg if kind == "louder" else -arg)
+            return {"earcon": True, "end": True}
+        if kind == "play":
+            return {"say": f"Playing {await spotify.play_query(arg)}.", "end": True}
+        if kind == "open":
+            publish("deck.command", action="open", app=arg)
+            return {"earcon": True, "end": True}
+        if kind == "focus":
+            op, minutes = arg
+            publish("deck.command", action="focus", op=op, minutes=minutes)
+            return {"earcon": True, "end": True}
+        if kind == "weather":
+            city = next((c for c in (await weather.get())["cities"] if c["city"] == arg), None)
+            if not city:
+                return {"say": "I can't reach the weather right now.", "end": False}
+            return {"say": f"It's {city['temp']} degrees and {city['label'].lower()} in {arg}. "
+                           f"High of {city['hi']}, low of {city['lo']}.", "end": False}
+        if kind == "time":
+            return {"say": spoken_time(arg), "end": False}
+    except SpotifyError as e:
+        return {"say": str(e).split(" — ")[0] + ".", "end": True}
+    raise ValueError(f"unknown intent {kind}")

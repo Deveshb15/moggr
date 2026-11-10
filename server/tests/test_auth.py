@@ -50,7 +50,25 @@ def test_mcp_requires_bearer_even_with_cookie(make_client):
     r = c.post("/mcp/", json=body, headers={**hdrs, "Authorization": "Bearer mcp-token-123456"})
     assert r.status_code == 200
     names = {t["name"] for t in r.json()["result"]["tools"]}
-    assert {"spotify_now_playing", "spotify_control", "spotify_search_play"} <= names
+    assert {"spotify_now_playing", "spotify_control", "spotify_search_play",
+            "deck_open", "deck_focus", "desk_weather"} <= names
+
+
+def test_hermes_can_drive_the_deck(make_client):
+    c = make_client()
+    published = []
+    c.app.state.hub.publish = lambda type, **d: published.append((type, d))
+    hdrs = {"Accept": "application/json, text/event-stream", "Host": "127.0.0.1:8000",
+            "Authorization": "Bearer mcp-token-123456"}
+
+    def call(name, **args):
+        body = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}}
+        return c.post("/mcp/", json=body, headers=hdrs).json()["result"]["content"][0]["text"]
+    assert call("deck_open", app="dash") == "ok"
+    assert call("deck_open", app="bogus").startswith("error")
+    assert call("deck_focus", action="start", minutes=500) == "ok"
+    assert published == [("deck.command", {"action": "open", "app": "dash"}),
+                         ("deck.command", {"action": "focus", "op": "start", "minutes": 180})]
 
 
 def test_deck_files_are_revalidated_not_cached(make_client):

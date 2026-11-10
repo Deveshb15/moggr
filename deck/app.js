@@ -79,6 +79,19 @@ subscribe((s) => {
   else pill.hidden = true;
 });
 
+// While Zoro is thinking or talking, a tap anywhere stops it instantly, and that tap does nothing else.
+// (Voice barge-in is unreliable on the Moto: its call-mode echo canceller mutes your voice during playback.)
+let stoppedAt = 0;
+document.addEventListener("pointerdown", (e) => {
+  if (voice.state !== "thinking" && voice.state !== "speaking") return;
+  e.preventDefault(); e.stopPropagation();
+  stoppedAt = performance.now();
+  voice.talk();
+}, true);
+document.addEventListener("click", (e) => {
+  if (performance.now() - stoppedAt < 700) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+
 // Swipe right from the left edge of the view goes Home, like CarPlay.
 let swipe = null;
 view.addEventListener("touchstart", (e) => { const t = e.touches[0]; swipe = t.clientX - view.getBoundingClientRect().left < 28 ? t.clientX : null; }, { passive: true });

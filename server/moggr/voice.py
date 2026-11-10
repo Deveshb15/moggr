@@ -15,16 +15,23 @@ MAX_SPOKEN = 700  # characters; long answers stay on screen, only the start is r
 CHUNK = 160       # characters per synthesized piece; Kokoro runs ~2.4x real time on 4 vCPU
 # Biases Whisper toward the names it hears most here (otherwise "Zoro" comes out as "Zorro").
 VOCAB = "Zoro, Spotify, lo-fi, Mumbai, Bangalore."
+KEYWORDS = ["Zoro", "Spotify", "lo-fi", "Mumbai", "Bangalore", "dashboard", "focus"]
+HINT_WORDS = set(re.findall(r"[a-z]+", " ".join(KEYWORDS).lower() + " " + VOCAB.lower()))
+OPENAI_STT = "https://api.openai.com/v1/audio/transcriptions"
 
 
 # Phrases Whisper invents on silence or noise (a well-known quirk); never a real request on their own.
-HALLUCINATIONS = {"thank you", "thank you so much", "thanks", "thanks for watching", "thank you for watching", "you"}
+HALLUCINATIONS = {"thank you", "thank you so much", "thanks", "thanks for watching", "thank you for watching", "you",
+                  "huh", "hmm", "mm", "uh", "um"}
 
 
 def clean_transcript(text: str) -> str:
     """Drop Whisper's phantom 'thank you' when it's the whole transcript or tacked onto the end."""
     norm = lambda t: re.sub(r"[^a-z ]", "", t.lower()).strip()
     if norm(text) in HALLUCINATIONS:
+        return ""
+    words = re.findall(r"[a-z]+", text.lower())
+    if len(words) >= 3 and set(words) <= HINT_WORDS:  # on silence the model "hears" our hint list (a lone "Focus." is real)
         return ""
     return re.sub(r"\s*(thank you|thanks for watching)[.!]?\s*$", "", text, flags=re.I).strip() or text
 
@@ -44,18 +51,46 @@ def speakable(text: str) -> str:
     return t
 
 
-def chunks(text: str) -> list[str]:
-    """Split a reply into speakable pieces: the first sentence alone (fast first audio), then ~CHUNK-char groups."""
-    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", speakable(text)) if x.strip()]
-    if not sentences:
-        return []
-    out = [sentences[0]]
-    for sent in sentences[1:]:
-        if len(out) > 1 and len(out[-1]) + len(sent) + 1 <= CHUNK:
-            out[-1] += " " + sent
-        else:
-            out.append(sent)
-    return out
+class Sentences:
+    """Turns Hermes's streamed text into speakable pieces the moment each sentence is complete."""
+    def __init__(self):
+        self.buf, self.spoken = "", 0
+
+    def feed(self, delta: str) -> list[str]:
+        self.buf += delta
+        parts = re.split(r"(?<=[^\d\s][.!?])\s+|\n+", self.buf)  # not after "1." in a numbered list
+        self.buf = parts.pop()  # the unfinished sentence waits for more text
+        return self._emit(parts)
+
+    def flush(self) -> list[str]:
+        parts, self.buf = [self.buf], ""
+        return self._emit(parts)
+
+    def _emit(self, parts: list[str]) -> list[str]:
+        out = []
+        for p in parts:
+            s = speakable(p)
+            if not s or self.spoken >= MAX_SPOKEN:  # long answers stay on screen; only the start is read aloud
+                continue
+            if len(s) > CHUNK * 2:  # /api/speak's limit
+                s = s[: CHUNK * 2].rsplit(" ", 1)[0]
+            # The first piece decides how soon Zoro starts talking: speak a long opener in two parts.
+            head = re.match(r"(.{15,60}?[,:;—])\s+(.+)", s) if not self.spoken and len(s) > 50 else None
+            self.spoken += len(s)
+            out.extend(head.groups() if head else [s])
+        return out
+
+
+async def transcribe_cloud(http, key: str, audio: bytes, timeout: float = 3.0) -> str:
+    """OpenAI gpt-transcribe: ~4x faster than Whisper on the droplet's CPU. Raises on any failure."""
+    t = time.perf_counter()
+    r = await http.post(OPENAI_STT, headers={"Authorization": f"Bearer {key}"}, timeout=timeout,
+                        data={"model": "gpt-transcribe", "languages[]": ["en"], "keywords[]": KEYWORDS},
+                        files={"file": ("turn.webm", audio, "audio/webm")})
+    r.raise_for_status()
+    text = clean_transcript(r.json().get("text", "").strip())
+    log.info("stt cloud %.2fs: %r", time.perf_counter() - t, text[:80])
+    return text
 
 
 class Voice:

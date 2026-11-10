@@ -18,3 +18,9 @@ Cloudflare: A `hermes` → `<droplet-ip>`, DNS only (grey cloud). Caddy issues t
 - `/health` ok; unauthenticated `/v1/models` → 401.
 - Chat turn served by `claude-haiku-5-5` (~16.7k prompt tokens/turn, mostly cacheable).
 - Fallback: invalid primary model → `deepseek-flash` answered; primary restored.
+
+## Voice v2 (2026-11-10)
+- SOUL.md: Zoro can drive the desk screen (`deck_open`, `deck_focus`, `desk_weather`) and answers in one or two speakable sentences.
+- moggr starts a fresh Hermes conversation after 30 min of quiet (`desk-<timestamp>`): the old single `desk` session had grown to 79 messages / ~26k tokens and cost +1.5 s per turn.
+- Measured, end of speech -> Zoro's voice: fast-lane answers ~3 s, Hermes answers ~4.5 s, commands act in ~1-2 s (was 6-10 s). STT (OpenAI) ~1 s, Kokoro first sentence ~1-1.5 s.
+- Voice barge-in is off: on the Moto, the call-mode echo canceller mutes the user while Zoro plays. Tap anywhere stops Zoro.

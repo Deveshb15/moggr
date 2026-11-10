@@ -7,7 +7,7 @@ export const PRESETS = [{ label: "Focus", min: 25 }, { label: "Deep", min: 50 },
 const timer = { preset: 0, total: 25 * 60_000, endsAt: null, left: 25 * 60_000 };
 
 /** Milliseconds left: counts down while running, frozen while paused. */
-export function remaining(t, now = Date.now()) {
+export function remaining(t = timer, now = Date.now()) {
   return t.endsAt == null ? t.left : Math.max(0, t.endsAt - now);
 }
 
@@ -42,6 +42,30 @@ function armDone() {
   }, timer.endsAt - Date.now());
 }
 
+function setLength(i, min = PRESETS[i].min) {
+  timer.preset = i;
+  timer.total = timer.left = min * 60_000;
+  timer.endsAt = null;
+}
+
+/** start (optional minutes) / pause / stop — from the buttons, voice commands and Zoro. */
+export function control(op, minutes) {
+  if (op === "start") {
+    if (minutes) setLength(Math.max(0, PRESETS.findIndex((p) => p.min === minutes)), minutes);
+    if (timer.endsAt == null) {
+      if (!timer.left) timer.left = timer.total;
+      timer.endsAt = Date.now() + timer.left;
+    }
+  } else if (op === "pause" && timer.endsAt != null) {
+    timer.left = remaining(timer);
+    timer.endsAt = null;
+  } else if (op === "stop") {
+    setLength(timer.preset, timer.total / 60_000);
+  }
+  armDone();
+  globalThis.window?.dispatchEvent(new Event("moggr:focus"));
+}
+
 export function mount(el) {
   const R = 88, C = 2 * Math.PI * R;
   const ring = html(`<svg viewBox="-100 -100 200 200" class="focus-ring"><circle r="${R}" class="track"/><circle r="${R}" class="prog" stroke-dasharray="${C}" transform="rotate(-90)"/></svg>`);
@@ -58,18 +82,13 @@ export function mount(el) {
     h("div", { className: "f-side" }, chips, h("div", { className: "f-ctrl" }, toggle, reset))));
 
   function pick(i) {
-    timer.preset = i;
-    timer.total = timer.left = PRESETS[i].min * 60_000;
-    timer.endsAt = null;
+    setLength(i);
     armDone();
     render();
   }
   toggle.onclick = () => {
     native?.haptic();
-    if (timer.endsAt == null) { if (!timer.left) timer.left = timer.total; timer.endsAt = Date.now() + timer.left; }
-    else { timer.left = remaining(timer); timer.endsAt = null; }
-    armDone();
-    render();
+    control(timer.endsAt == null ? "start" : "pause");
   };
   reset.onclick = () => pick(timer.preset);
 

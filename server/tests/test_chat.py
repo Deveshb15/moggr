@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -43,6 +44,7 @@ def test_chat_relays_hermes_stream(make_client):
     def hermes(req):
         seen["auth"] = req.headers["authorization"]
         seen["session"] = req.headers["x-hermes-session-key"]
+        seen["input"] = json.loads(req.content)["input"]
         return httpx.Response(200, text=sse({"type": "response.output_text.delta", "delta": "Hello"},
                                              {"type": "response.output_text.delta", "delta": " Devesh"},
                                              {"type": "response.completed"}))
@@ -52,7 +54,8 @@ def test_chat_relays_hermes_stream(make_client):
     assert wait_for(lambda: any(e["type"] == "transcript.done" for e in events))
     assert [e["type"] for e in events] == ["transcript.user", "transcript.delta", "transcript.delta", "transcript.done"]
     assert events[-1]["text"] == "Hello Devesh"
-    assert seen == {"auth": "Bearer hk", "session": "desk"}
+    assert seen.pop("input").startswith("[Desk time: ")
+    assert seen["auth"] == "Bearer hk" and seen["session"].startswith("desk-")
 
 
 def test_chat_reports_hermes_failure(make_client):
@@ -75,3 +78,14 @@ def test_hub_fans_out_to_all_subscribers():
         return await anext(a), await anext(b)
     ra, rb = asyncio.run(run())
     assert '"notification"' in ra and ra == rb
+
+
+def test_desk_session_rotates_after_quiet():
+    from moggr.hermes import IDLE_RESET, Session
+    now = [1_000_000.0]
+    s = Session(clock=lambda: now[0])
+    first = s.current()
+    now[0] += IDLE_RESET - 1
+    assert s.current() == first  # still talking
+    now[0] += IDLE_RESET + 1
+    assert s.current() != first  # long quiet: fresh, short context

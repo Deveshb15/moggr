@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import time
 from pathlib import Path
 from urllib.parse import urlencode
@@ -13,6 +14,12 @@ ACCOUNTS = "https://accounts.spotify.com"
 SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private"
 ACTIONS = {"play", "pause", "toggle", "next", "previous", "volume", "shuffle"}
 KINDS = {"track", "playlist", "album", "artist"}
+
+
+def _names_song(title: str, query: str) -> bool:
+    """True when the request names this song ("blinding lights by the weeknd"), not a mood ("lo-fi beats")."""
+    name = title.lower().split(" (")[0].split(" - ")[0].strip()
+    return len(name) * 2 >= len(query) and re.search(rf"\b{re.escape(name)}\b", query.lower()) is not None
 
 
 class SpotifyError(Exception):
@@ -166,6 +173,37 @@ class Spotify:
         np = await self.now_playing()
         if np and np["device"]["volume"] == to:
             await self.control("volume", before)
+
+    async def set_volume(self, vol: int) -> None:
+        """Set the music volume; while Zoro has the music ducked, it becomes the level restored afterwards."""
+        vol = max(0, min(100, vol))
+        if self._ducked_from is not None:
+            self._ducked_from = vol
+        else:
+            await self.control("volume", vol)
+
+    async def nudge_volume(self, delta: int) -> None:
+        base = self._ducked_from
+        if base is None:
+            base = ((await self.now_playing()) or {}).get("device", {}).get("volume") or 50
+        await self.set_volume(base + delta)
+
+    async def play_query(self, query: str) -> str:
+        """Play what was asked for: the matching song when its name is in the request, else the top playlist."""
+        r = await self.api("GET", "/search", params={"q": query, "type": "track,playlist", "limit": 10})
+        data = r.json()
+        tracks = [t for t in data.get("tracks", {}).get("items", []) if t]
+        playlists = [p for p in data.get("playlists", {}).get("items", [])
+                     if p and (p.get("owner") or {}).get("id") != "spotify"]  # editorial lists are blocked
+        song = next((t for t in tracks if _names_song(t["name"], query)), None)
+        if song:
+            await self.play(song["uri"])
+            return f"{song['name']} by {song['artists'][0]['name']}" if song.get("artists") else song["name"]
+        pick = (playlists or tracks or [None])[0]
+        if not pick:
+            raise SpotifyError(f"Nothing found on Spotify for {query!r}")
+        await self.play(pick["uri"])
+        return pick["name"]
 
     async def search_play(self, query: str, kind: str = "playlist") -> str:
         if kind not in KINDS:

@@ -1,4 +1,6 @@
 // One place that polls the server and holds shared state, so the dock and apps never double-poll.
+import { control as focusControl } from "./apps/focus.js";
+import { APP_NAMES } from "./lib/route.js";
 import { createVoice } from "./lib/voice.js";
 
 export const state = {
@@ -98,6 +100,15 @@ function push(role, text) {
   if (state.transcript.length > 50) state.transcript.shift();
 }
 
+/** Deck actions sent by the server: voice commands and Zoro's deck tools both arrive here. */
+export function runCommand(cmd, nav = (app) => (location.hash = `#/${app}`)) {
+  if (cmd.action === "open" && APP_NAMES.includes(cmd.app)) nav(cmd.app);
+  else if (cmd.action === "focus") {
+    focusControl(cmd.op, cmd.minutes);
+    if (cmd.op === "start") nav("focus");
+  }
+}
+
 function connectEvents() {
   const es = new EventSource("/events");
   es.onmessage = (e) => {
@@ -116,6 +127,8 @@ function connectEvents() {
     } else if (ev.type === "transcript.error") {
       state.busy = false;
       push("error", "Hermes didn't answer — try again.");
+    } else if (ev.type === "deck.command") {
+      return runCommand(ev);
     } else return;
     emit();
   };

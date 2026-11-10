@@ -1,22 +1,25 @@
 """moggr-server: serves the deck, enforces device auth, relays chat to Hermes, hosts MCP tools."""
 import asyncio
 import hmac
+import json
 import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import hermes, mcp_tools
+from . import hermes, intents, mcp_tools
 from .auth import COOKIE, Auth
 from .events import Hub
 from .spotify import Spotify, SpotifyError
-from .voice import CHUNK, Voice, chunks
+from .voice import CHUNK, Sentences, Voice, transcribe_cloud
 from .weather import Weather
 
 log = logging.getLogger("moggr")
@@ -30,17 +33,19 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     data = Path(env.get("MOGGR_DATA", "data"))
     data.mkdir(parents=True, exist_ok=True)
     deck = Path(env.get("MOGGR_DECK", Path(__file__).resolve().parents[2] / "deck"))
-    http = client or httpx.AsyncClient()
+    # Keep TLS connections (OpenAI is ~250 ms away) alive between voice turns.
+    http = client or httpx.AsyncClient(limits=httpx.Limits(keepalive_expiry=120))
     auth = Auth(env["MOGGR_SECRET"], data)
     hub = Hub()
     weather = Weather(http)
     spotify = Spotify(http, env.get("SPOTIFY_CLIENT_ID", ""), env.get("SPOTIFY_CLIENT_SECRET", ""),
                       env.get("SPOTIFY_REDIRECT_URI", ""), data, env.get("SPOTIFY_DEVICE", ""))
     mcp_token = env["MOGGR_MCP_TOKEN"]
-    mcp_app = mcp_tools.build(spotify).streamable_http_app(streamable_http_path="/", stateless_http=True,
+    mcp_app = mcp_tools.build(spotify, weather, hub).streamable_http_app(streamable_http_path="/", stateless_http=True,
                                                            json_response=True)
     voice = voice or Voice(Path(env.get("MOGGR_MODELS", "models")), env.get("MOGGR_STT_MODEL", "small.en"))
     chat_lock = asyncio.Lock()
+    session = hermes.Session()
     tasks: set[asyncio.Task] = set()
 
     def background(coro):
@@ -56,23 +61,93 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             yield
         await http.aclose()
 
-    async def converse(text: str) -> str | None:
-        """One turn with Zoro (caller holds chat_lock). Streams to the deck; returns the reply, or None on failure."""
+    async def converse(text: str):
+        """One Hermes turn (caller holds chat_lock): streams deltas to the deck and yields them. Raises HermesError."""
         hub.publish("transcript.user", text=text)
         reply = ""
         try:
+            # Hermes has no clock of its own; the desk's local time makes "in 20 minutes" or "what day is it" work.
+            stamp = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%a %d %b %Y, %-I:%M %p IST")
             async for delta in hermes.stream_reply(http, env.get("HERMES_URL", "http://127.0.0.1:8642"),
-                                                   env["HERMES_KEY"], text):
+                                                   env["HERMES_KEY"], f"[Desk time: {stamp}] {text}",
+                                                   session.current()):
                 reply += delta
                 hub.publish("transcript.delta", delta=delta)
-            hub.publish("transcript.done", text=reply)
-            return reply
+                yield delta
         except hermes.HermesError as e:
             hub.publish("transcript.error", error=str(e))
+            raise
+        hub.publish("transcript.done", text=reply)
+
+    async def fast_lane(text: str, follow_up: bool) -> dict | None:
+        """Handle a clear command without Hermes; None when it isn't one."""
+        intent = intents.match(text)
+        if not intent:
             return None
+        hub.publish("transcript.user", text=text)
+        try:
+            res = await intents.run(intent, spotify=spotify, weather=weather, publish=hub.publish, follow_up=follow_up)
+        except Exception:
+            log.exception("fast-lane %s failed", intent[0])
+            res = {"say": "That didn't work.", "end": True}
+        hub.publish("transcript.done", text=res.get("say") or "Done.")
+        return res
+
+    async def warm_openai():
+        try:
+            await http.head("https://api.openai.com/v1/models", timeout=5,
+                            headers={"Authorization": f"Bearer {env['OPENAI_API_KEY']}"})
+        except httpx.HTTPError:
+            pass
+
+    async def hear(audio: bytes) -> str:
+        if env.get("OPENAI_API_KEY"):
+            try:
+                return await transcribe_cloud(http, env["OPENAI_API_KEY"], audio)
+            except Exception as e:  # outage, timeout, quota: local Whisper still works
+                log.warning("cloud stt failed (%s); using local whisper", type(e).__name__)
+        return await asyncio.to_thread(voice.transcribe, audio)
+
+    async def voice_events(audio: bytes, follow_up: bool):
+        """NDJSON events for one voice turn: heard -> say* -> done, or end / error.
+        If the deck disconnects (you interrupted), the generator is closed: Hermes's stream and the lock are released."""
+        line = lambda **d: json.dumps(d) + "\n"
+        if len(audio) < 1000:  # an empty or cut-off recording: treat as silence
+            yield line(type="end", no_speech=True)
+            return
+        async with chat_lock:
+            try:
+                text = await hear(audio)
+            except Exception:
+                log.exception("transcription failed")
+                yield line(type="error", error="couldn't hear that")
+                return
+            if len(text) < 2:
+                yield line(type="end", no_speech=True)
+                return
+            yield line(type="heard", text=text)
+            if (res := await fast_lane(text, follow_up)) is not None:
+                split = Sentences()
+                for piece in split.feed(res.get("say", "") + " ") + split.flush():
+                    yield line(type="say", text=piece)
+                yield line(type="done", reply=res.get("say", ""), earcon=bool(res.get("earcon")), end=res["end"])
+                return
+            split, reply = Sentences(), ""
+            try:
+                async for delta in converse(text):
+                    reply += delta
+                    for piece in split.feed(delta):
+                        yield line(type="say", text=piece)
+            except hermes.HermesError:
+                yield line(type="error", error="Zoro didn't answer")
+                return
+            for piece in split.flush():
+                yield line(type="say", text=piece)
+            yield line(type="done", reply=reply, end=False)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.auth, app.state.hub = auth, hub
+    app.state.voice_events, app.state.chat_lock = voice_events, chat_lock  # for tests
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -118,33 +193,26 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
 
         async def run():
             async with chat_lock:
-                await converse(text)
+                if await fast_lane(text, follow_up=False) is None:
+                    try:
+                        async for _ in converse(text):
+                            pass
+                    except hermes.HermesError:
+                        pass  # already published as transcript.error
 
         background(run())
         return JSONResponse({"ok": True}, 202)
 
     @app.post("/api/voice")
-    async def voice_turn(request: Request):
-        """Raw audio body (webm/opus from the deck) -> text -> Zoro. The deck then fetches /api/speak per chunk."""
+    async def voice_turn(request: Request, follow_up: bool = False):
+        """Raw audio body (webm/opus) -> NDJSON stream. The deck fetches /api/speak for each "say" as it arrives."""
         audio = await request.body()
-        if len(audio) < 1000:  # an empty or cut-off recording: treat as silence
-            return {"text": "", "no_speech": True}
         if len(audio) > MAX_AUDIO:
             return JSONResponse({"error": "too long"}, 413)
         if chat_lock.locked():
             return JSONResponse({"error": "busy"}, 409)
-        async with chat_lock:
-            try:
-                text = await asyncio.to_thread(voice.transcribe, audio)
-            except Exception:
-                log.exception("transcription failed")
-                return JSONResponse({"error": "couldn't hear that"}, 422)
-            if len(text) < 2:
-                return {"text": "", "no_speech": True}
-            reply = await converse(text)
-        if reply is None:
-            return JSONResponse({"text": text, "error": "Zoro didn't answer"}, 502)
-        return {"text": text, "reply": reply, "speak": chunks(reply)}
+        return StreamingResponse(voice_events(audio, follow_up), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @app.post("/api/speak")
     async def speak(body: dict):
@@ -179,7 +247,9 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             return {"playlists": [], "error": str(e)}
 
     @app.post("/api/duck")
-    async def duck():
+    async def duck():  # called when a conversation starts
+        if env.get("OPENAI_API_KEY"):  # open the connection now so the first transcription skips the TLS handshake
+            background(warm_openai())
         try:
             await spotify.duck()
         except SpotifyError:

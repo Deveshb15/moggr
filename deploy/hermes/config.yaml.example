@@ -14,6 +14,15 @@ cron:
 fallback_providers:
   - provider: deepseek
     model: deepseek-flash
+agent:
+  reasoning_effort: low            # voice turns: answer fast
+# Desk voice speed (2026-11-10): the API server gets only what the desk needs, and with that few tools
+# tool_search only adds a round trip. Together: ~33.7k -> ~8-10k input tokens per call.
+platform_toolsets:
+  api_server: [web, cronjob, memory, todo]   # plus the moggr MCP tools (deck_open, deck_focus, desk_weather, spotify_*)
+tools:
+  tool_search:
+    enabled: "off"
 
 # ~/.hermes/.env (0600, never committed):
 #   ANTHROPIC_API_KEY=...   # "Devesh" Console org (auto-reload off)

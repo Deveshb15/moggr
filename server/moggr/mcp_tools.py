@@ -1,11 +1,41 @@
 """MCP server Hermes connects to (registered as `moggr`, so tools appear as mcp_moggr_*)."""
 from mcp.server.mcpserver import MCPServer
 
+from .events import Hub
 from .spotify import Spotify, SpotifyError
+from .weather import Weather
+
+DECK_APPS = ["home", "music", "clock", "zoro", "dash", "weather", "world", "focus", "apps", "launcher"]
 
 
-def build(spotify: Spotify) -> MCPServer:
-    mcp = MCPServer("moggr", instructions="Controls the user's desk: Spotify playback on their Mac.")
+def build(spotify: Spotify, weather: Weather, hub: Hub) -> MCPServer:
+    mcp = MCPServer("moggr", instructions=(
+        "Controls the user's desk: the phone deck on their desk (a small landscape screen with apps) and "
+        "Spotify playback on their Mac. Use deck_open / deck_focus for anything shown on the deck."))
+
+    @mcp.tool()
+    async def deck_open(app: str) -> str:
+        """Open an app on the desk screen. app: home, music (now playing), clock, zoro (chat), dash (dashboard),
+        weather, world (world clocks), focus (focus timer), apps (Android apps), launcher (all apps)."""
+        if app not in DECK_APPS:
+            return f"error: app must be one of {DECK_APPS}"
+        hub.publish("deck.command", action="open", app=app)
+        return "ok"
+
+    @mcp.tool()
+    async def deck_focus(action: str, minutes: int | None = None) -> str:
+        """Control the focus timer on the desk screen (it also opens the Focus app).
+        action: start (optional minutes, default 25), pause, stop."""
+        if action not in ("start", "pause", "stop"):
+            return "error: action must be start, pause or stop"
+        hub.publish("deck.command", action="focus", op=action,
+                    minutes=max(1, min(int(minutes), 180)) if minutes and action == "start" else None)
+        return "ok"
+
+    @mcp.tool()
+    async def desk_weather() -> dict:
+        """Current weather, today's high/low and the next hours for Bangalore (home) and Mumbai."""
+        return await weather.get()
 
     @mcp.tool()
     async def spotify_now_playing() -> dict:

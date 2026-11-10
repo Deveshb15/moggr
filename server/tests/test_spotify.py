@@ -159,3 +159,35 @@ def test_duck_does_nothing_when_paused_or_already_quiet(tmp_path):
     asyncio.run(sp.duck())
     asyncio.run(sp.unduck())
     assert vols == []
+
+
+def _search(tracks, playlists):
+    return httpx.Response(200, json={"tracks": {"items": tracks}, "playlists": {"items": playlists}})
+
+
+def test_play_query_picks_the_named_song_else_a_playlist(tmp_path):
+    song = {"name": "Blinding Lights", "uri": "spotify:track:bl", "artists": [{"name": "The Weeknd"}]}
+    short = {"name": "Lo", "uri": "spotify:track:lo", "artists": [{"name": "X"}]}
+    mood = {"name": "lofi beats to study", "uri": "spotify:playlist:lf", "owner": {"id": "someone"}}
+    editorial = {"name": "Lofi Girl", "uri": "spotify:playlist:ed", "owner": {"id": "spotify"}}
+    dev = httpx.Response(200, json={"devices": [{**MAC, "is_active": True}]})
+    sp, calls = make(tmp_path, {("GET", "/v1/search"): _search([short, song], [mood]), ("GET", "/v1/me/player/devices"): dev})
+    assert asyncio.run(sp.play_query("blinding lights by the weeknd")) == "Blinding Lights by The Weeknd"
+    sp, calls = make(tmp_path, {("GET", "/v1/search"): _search([short], [None, editorial, mood]), ("GET", "/v1/me/player/devices"): dev})
+    assert asyncio.run(sp.play_query("lo-fi beats")) == "lofi beats to study"  # not the song "Lo", not editorial
+    sp, _ = make(tmp_path, {("GET", "/v1/search"): _search([], [])})
+    with pytest.raises(SpotifyError):
+        asyncio.run(sp.play_query("zzzz"))
+
+
+def test_volume_commands_while_ducked_set_the_restored_level(tmp_path):
+    sp, calls = make(tmp_path, {})
+    sp._ducked_from = 60
+    asyncio.run(sp.nudge_volume(15))
+    assert sp._ducked_from == 75 and ("PUT", "/v1/me/player/volume") not in paths(calls)
+    asyncio.run(sp.set_volume(130))
+    assert sp._ducked_from == 100
+    sp._ducked_from = None
+    asyncio.run(sp.set_volume(40))
+    vol = next(c for c in calls if c[:2] == ("PUT", "/v1/me/player/volume"))
+    assert vol[2]["volume_percent"] == "40"

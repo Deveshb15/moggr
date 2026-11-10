@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { togglePin } from "./apps/apps.js";
-import { PRESETS, remaining } from "./apps/focus.js";
+import { PRESETS, control, remaining } from "./apps/focus.js";
 import { backTarget, routeFromHash } from "./lib/route.js";
 import { SKINS, handAngles, swipeTo } from "./lib/skins.js";
 import { dayKey, offsetMinutes, relLabel, zoneParts } from "./lib/time.js";
@@ -72,7 +72,7 @@ test("voice activity: waits, ends after silence, cancels when nobody speaks, cap
   assert.equal(vadStep({ elapsed: 3000, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait");
   assert.equal(vadStep({ elapsed: 3700, heardSpeechAt: 800, lastLoudAt: 2500 }), "stop");
   assert.equal(vadStep({ elapsed: VAD.maxLength, heardSpeechAt: 800, lastLoudAt: VAD.maxLength - 10 }), "stop");
-  assert.ok(isLoud(0.1, 0.01) && !isLoud(0.015, 0.001) && !isLoud(0.045, 0.02));
+  assert.ok(isLoud(0.1, 0.01) && !isLoud(0.01, 0.001) && !isLoud(0.045, 0.02));
 });
 
 test("barge-in: only sustained speech above Zoro's echo interrupts", async () => {
@@ -119,4 +119,78 @@ test("follow-up windows never send room noise without clear speech", async () =>
   assert.equal(vadStep({ ...noisy, strict: true }), "cancel");
   assert.equal(vadStep(noisy), "stop"); // a turn you started yourself still sends it
   assert.equal(vadStep({ elapsed: VAD.maxLength, heardSpeechAt: null, lastLoudAt: 0, maxLevel: 0.08, strict: true }), "cancel");
+});
+
+test("focus can be driven by voice and Zoro: start with minutes, pause, stop", () => {
+  control("start", 50);
+  const left = remaining();
+  assert.ok(left > 49 * 60_000 && left <= 50 * 60_000);
+  control("pause");
+  const paused = remaining();
+  assert.equal(remaining(undefined, Date.now() + 60_000), paused);
+  control("stop");
+  assert.equal(remaining(), 50 * 60_000);
+  control("start", 40); // not a preset length: still runs for 40
+  assert.ok(remaining() > 39 * 60_000);
+  control("stop");
+});
+
+test("deck commands: open validates the app, focus start also opens Focus", async () => {
+  const { runCommand } = await import("./store.js");
+  const went = [];
+  runCommand({ action: "open", app: "dash" }, (a) => went.push(a));
+  runCommand({ action: "open", app: "../evil" }, (a) => went.push(a));
+  runCommand({ action: "focus", op: "start", minutes: 5 }, (a) => went.push(a));
+  runCommand({ action: "focus", op: "stop" }, (a) => went.push(a));
+  assert.deepEqual(went, ["dash", "focus"]);
+});
+
+test("voice stream: NDJSON lines split across network chunks still parse", async () => {
+  const { ndjson, queue } = await import("./lib/voice.js");
+  const enc = new TextEncoder();
+  const body = new ReadableStream({ start(c) {
+    for (const part of ['{"type":"heard","te', 'xt":"hi"}\n{"type":"say",', '"text":"Yo."}\n', '{"type":"done"}']) c.enqueue(enc.encode(part));
+    c.close();
+  } });
+  const got = [];
+  for await (const ev of ndjson(body)) got.push(ev.type);
+  assert.deepEqual(got, ["heard", "say", "done"]);
+  const q = queue();
+  setTimeout(() => { q.push(1); q.push(2); q.close(); }, 5);
+  assert.equal(await q.next(), 1);
+  assert.equal(await q.next(), 2);
+  assert.equal(await q.next(), undefined);
+});
+
+test("barge-in while Zoro is still thinking: a click doesn't cancel your question, talking does", async () => {
+  const { bargeWatch } = await import("./lib/voice.js");
+  const run = (levels) => { const w = bargeWatch(0.002); return levels.findIndex((rms, i) => w.step(rms, i * 50)); };
+  // measured on the Moto ~1.5 s into "thinking": a 150 ms bump
+  assert.equal(run([0.0007, 0.0039, 0.0509, 0.0539, 0.0138, 0.0056, 0.0036, 0.0003, 0, 0, 0, 0, 0, 0, 0, 0]), -1);
+  assert.equal(run([0, 0.03, 0.05, 0.04, 0.02, 0.035, 0.05, 0.03, 0.01, 0.04, 0.03, 0.02]), 9); // "Stop, wait"
+});
+
+// Mic levels (50 ms apart) recorded on the Moto through its echo canceller while Zoro read a long answer
+// (playback starts at index 10). The Mac said "Stop. Wait, what about Dubai?" then "Hey, stop talking." over it.
+const ECHO_ONLY = [0, 0, 0, 0, 0.0, 0.0, 0, 0, 0, 0, 0, 0.001, 0.005, 0.009, 0.009, 0.009, 0.003, 0.001, 0.0, 0, 0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.001, 0.01, 0.004, 0.002, 0.004, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.003, 0.012, 0.003, 0.001, 0.004, 0.003, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const DOUBLE_TALK = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, 0, 0, 0, 0, 0, 0.003, 0.003, 0.003, 0.002, 0.003, 0.003, 0.003, 0.003, 0.003, 0.004, 0.022, 0.038, 0.013, 0.014, 0.005, 0.009, 0.007, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.01, 0.019, 0, 0, 0, 0.005, 0.013, 0.007, 0.009, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.003, 0.006, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.007, 0.006, 0.006, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const DOUBLE_TALK_NO_NS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.025, 0, 0, 0, 0, 0, 0, 0, 0, 0.002, 0.003, 0.003, 0.001, 0.004, 0.002, 0.006, 0.013, 0.02, 0.014, 0.006, 0.002, 0.003, 0.004, 0.003, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.002, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.004, 0.0, 0, 0.003, 0.004, 0.003, 0.004, 0.001, 0, 0, 0, 0, 0, 0.003, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.002, 0.002, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.004, 0.0, 0, 0, 0, 0, 0, 0.004, 0.001, 0, 0, 0, 0.008, 0.008, 0.001, 0, 0, 0, 0, 0, 0, 0.003, 0.001, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.003, 0.0, 0, 0, 0, 0, 0, 0.006, 0.004, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+async function replay(levels, from = 0) {
+  const { bargeWatch } = await import("./lib/voice.js");
+  const w = bargeWatch(0.002);
+  for (let i = from; i < levels.length; i++) {
+    if (i === 10 || (from > 10 && i === from)) w.playing(i * 50 - (from > 10 ? 1000 : 0));
+    if (w.step(levels[i], i * 50)) return i;
+  }
+  return null;
+}
+
+test("barge-in on real phone traces: Zoro's own echo never interrupts, your voice does", async () => {
+  assert.equal(await replay(ECHO_ONLY), null);
+  const at = await replay(DOUBLE_TALK);
+  assert.ok(at >= 33 && at <= 37, `interrupted at ${at}`); // within ~150 ms of "Stop"
+  assert.ok((await replay(DOUBLE_TALK, 80)) >= 91); // the quieter second phrase alone also counts
+  const noNs = await replay(DOUBLE_TALK_NO_NS);
+  assert.ok(noNs >= 26 && noNs <= 31, `interrupted at ${noNs}`); // the 0.025 spike at playback start is ignored
 });

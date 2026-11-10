@@ -4,8 +4,10 @@ import httpx
 
 from moggr.weather import Weather, label
 
-CITY = {"current": {"temperature_2m": 24.4, "weather_code": 3, "is_day": 1},
-        "daily": {"temperature_2m_max": [28.6], "temperature_2m_min": [19.2]}}
+CITY = {"current": {"time": "2026-11-10T23:15", "temperature_2m": 24.4, "weather_code": 3, "is_day": 1},
+        "daily": {"temperature_2m_max": [28.6], "temperature_2m_min": [19.2]},
+        "hourly": {"time": [f"2026-11-{d}T{h:02d}:00" for d in (10, 11) for h in range(24)],
+                   "temperature_2m": [20.4] * 48, "weather_code": [0] * 48}}
 
 
 def test_shape_and_labels():
@@ -18,8 +20,12 @@ def test_shape_and_labels():
     w = Weather(httpx.AsyncClient(transport=httpx.MockTransport(ok)))
     got = asyncio.run(w.get())
     assert got["stale"] is False
-    assert got["cities"][0] == {"city": "Bangalore", "temp": 24, "code": 3, "label": "Cloudy",
-                                "is_day": True, "hi": 29, "lo": 19}
+    first = got["cities"][0]
+    assert {k: first[k] for k in ("city", "temp", "label", "is_day", "hi", "lo")} == \
+        {"city": "Bangalore", "temp": 24, "label": "Cloudy", "is_day": True, "hi": 29, "lo": 19}
+    # next hours start at the current hour and cross midnight
+    assert [h["time"] for h in first["hourly"][:3]] == ["23:00", "00:00", "01:00"]
+    assert len(first["hourly"]) == 8 and first["hourly"][0] == {"time": "23:00", "temp": 20, "label": "Clear"}
     assert got["cities"][1]["city"] == "Mumbai" and got["cities"][1]["label"] == "Rain"
     asyncio.run(w.get())
     assert len(calls) == 1  # second call served from cache

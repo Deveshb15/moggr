@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>moggr</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #000; color: #f2f2f2; font-family: system-ui, Roboto, sans-serif; }
+    body { display: grid; place-items: center; text-align: center; }
+    .t { font-size: 120px; font-weight: 200; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+    .s { color: #8a8a8e; font-size: 15px; margin-top: 10px; }
+    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ff9f0a; margin-right: 8px; animation: p 1.2s infinite; }
+    @keyframes p { 50% { opacity: .25 } }
+  </style>
+</head>
+<body>
+  <div>
+    <div class="t" id="t">--:--</div>
+    <div class="s"><span class="dot"></span>Reconnecting to moggr…</div>
+  </div>
+  <script>
+    const HOME = "https://moggr.example.com/";
+    const tick = () => (document.getElementById("t").textContent =
+      new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }));
+    tick(); setInterval(tick, 1000);
+    // An opaque no-cors response still proves the server is reachable.
+    const probe = () => fetch(HOME + "health", { mode: "no-cors", cache: "no-store" })
+      .then(() => location.replace(HOME)).catch(() => {});
+    setInterval(probe, 10000);
+  </script>
+</body>
+</html>

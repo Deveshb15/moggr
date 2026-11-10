@@ -1,0 +1,117 @@
+// One place that polls the server and holds shared state, so the dock and apps never double-poll.
+export const state = {
+  spotify: null,        // { connected, now, error }
+  spotifyAt: 0,
+  playlists: [],
+  weather: null,        // { cities, stale }
+  transcript: [],       // [{ role, text }]
+  busy: false,
+};
+const subs = new Set();
+const emit = () => subs.forEach((fn) => fn(state));
+
+/** Subscribe to state changes; returns an unsubscribe function. Calls fn immediately. */
+export function subscribe(fn) {
+  subs.add(fn);
+  fn(state);
+  return () => subs.delete(fn);
+}
+
+export const native = typeof window !== "undefined" ? window.MoggrAndroid : undefined;
+
+let toastTimer;
+export function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 3000);
+}
+
+export async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (r.status === 401) location.reload();
+  return r;
+}
+export const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
+
+export async function refreshSpotify() {
+  if (document.hidden) return;
+  try {
+    state.spotify = await (await api("/api/spotify")).json();
+    state.spotifyAt = Date.now();
+    emit();
+  } catch {}
+}
+
+export async function refreshPlaylists() {
+  try {
+    state.playlists = (await (await api("/api/spotify/playlists")).json()).playlists || [];
+    emit();
+  } catch {}
+}
+
+export async function refreshWeather() {
+  try {
+    state.weather = await (await api("/api/weather")).json();
+  } catch {
+    state.weather = { ...(state.weather || { cities: [] }), stale: true };
+  }
+  emit();
+}
+
+export async function spotifyDo(action, body) {
+  native?.haptic();
+  const r = await post(`/api/spotify/${action}`, body);
+  if (!r.ok) toast((await r.json()).error || "Spotify error");
+  setTimeout(refreshSpotify, 400);
+}
+
+/** Current playback position, interpolated between polls. */
+export function progressMs() {
+  const np = state.spotify?.now;
+  if (!np?.duration_ms) return 0;
+  return Math.min(np.duration_ms, np.progress_ms + (np.is_playing ? Date.now() - state.spotifyAt : 0));
+}
+
+export async function ask(text) {
+  const r = await post("/api/chat", { text });
+  if (r.status === 409) toast("Hermes is still answering");
+  return r.ok;
+}
+
+function push(role, text) {
+  state.transcript.push({ role, text });
+  if (state.transcript.length > 50) state.transcript.shift();
+}
+
+function connectEvents() {
+  const es = new EventSource("/events");
+  es.onmessage = (e) => {
+    const ev = JSON.parse(e.data);
+    if (ev.type === "transcript.user") {
+      push("user", ev.text);
+      state.busy = true;
+    } else if (ev.type === "transcript.delta") {
+      const last = state.transcript.at(-1);
+      if (last?.role === "assistant" && state.busy) last.text += ev.delta;
+      else push("assistant", ev.delta);
+    } else if (ev.type === "transcript.done") {
+      state.busy = false;
+      if (state.transcript.at(-1)?.role !== "assistant") push("assistant", ev.text);
+      setTimeout(refreshSpotify, 300); // the agent may have changed playback
+    } else if (ev.type === "transcript.error") {
+      state.busy = false;
+      push("error", "Hermes didn't answer — try again.");
+    } else return;
+    emit();
+  };
+}
+
+export function start() {
+  refreshSpotify(); setInterval(refreshSpotify, 3000);
+  refreshPlaylists(); setInterval(refreshPlaylists, 10 * 60 * 1000);
+  refreshWeather(); setInterval(refreshWeather, 10 * 60 * 1000);
+  document.addEventListener("visibilitychange", refreshSpotify);
+  connectEvents();
+}

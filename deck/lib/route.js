@@ -1,0 +1,12 @@
+// Pure routing rules for the shell (tested in app.test.mjs).
+export const APP_NAMES = ["home", "music", "clock", "hermes", "dash", "weather", "calendar", "mac", "apps"];
+
+export function routeFromHash(hash) {
+  const name = (hash || "").replace(/^#\/?/, "").split(/[/?]/)[0];
+  return APP_NAMES.includes(name) ? name : "home";
+}
+
+/** What Android back does: leave an app for Home; on Home, swallow it so the launcher never exits. */
+export function backTarget(route) {
+  return route === "home" ? null : "home";
+}

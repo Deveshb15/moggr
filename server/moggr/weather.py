@@ -31,8 +31,18 @@ def shape(raw: list[dict]) -> list[dict]:
             "is_day": bool(cur["is_day"]),
             "hi": round(day["temperature_2m_max"][0]),
             "lo": round(day["temperature_2m_min"][0]),
+            "hourly": _next_hours(r.get("hourly"), cur.get("time")),
         })
     return out
+
+
+def _next_hours(hourly: dict | None, now: str | None, n: int = 8) -> list[dict]:
+    """The next n hours starting from the current hour (Open-Meteo times are local ISO strings)."""
+    if not hourly or not now:
+        return []
+    start = next((i for i, t in enumerate(hourly["time"]) if t >= now[:13]), 0)
+    return [{"time": t[11:16], "temp": round(temp), "label": label(code)}
+            for t, temp, code in list(zip(hourly["time"], hourly["temperature_2m"], hourly["weather_code"]))[start:start + n]]
 
 
 class Weather:
@@ -50,7 +60,8 @@ class Weather:
                 "longitude": ",".join(str(c[2]) for c in CITIES),
                 "current": "temperature_2m,weather_code,is_day",
                 "daily": "temperature_2m_max,temperature_2m_min",
-                "timezone": "auto", "forecast_days": 1,
+                "hourly": "temperature_2m,weather_code",
+                "timezone": "auto", "forecast_days": 2,
             })
             r.raise_for_status()
             data = r.json()

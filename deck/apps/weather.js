@@ -16,7 +16,10 @@ const isDayHour = (hhmm) => { const hr = +hhmm.slice(0, 2); return hr >= 6 && hr
 export function mount(el) {
   const root = h("div", { className: "weather" });
   el.append(root);
+  let shown;
   return subscribe((s) => {
+    if (s.weather === shown && shown) return; // a new object arrives only when the weather refreshes
+    shown = s.weather;
     const cities = s.weather?.cities || [];
     root.classList.toggle("stale", !!s.weather?.stale);
     root.replaceChildren(...(cities.length ? cities.map((c) =>

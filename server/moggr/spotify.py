@@ -11,8 +11,12 @@ import httpx
 
 API = "https://api.spotify.com/v1"
 ACCOUNTS = "https://accounts.spotify.com"
-SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private"
-ACTIONS = {"play", "pause", "toggle", "next", "previous", "volume", "shuffle"}
+SCOPES = ("user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private"
+          " user-library-read user-library-modify")
+LIBRARY_SCOPES = {"user-library-read", "user-library-modify"}
+ACTIONS = {"play", "pause", "toggle", "next", "previous", "volume", "shuffle", "seek", "repeat", "transfer"}
+REPEAT = {"off", "context", "track"}
+TRACK = re.compile(r"spotify:track:[A-Za-z0-9]+")
 KINDS = {"track", "playlist", "album", "artist"}
 
 
@@ -23,7 +27,36 @@ def _names_song(title: str, query: str) -> bool:
 
 
 class SpotifyError(Exception):
-    """Message is safe to show the user / the agent."""
+    """Message is safe to show the user / the agent. `kind` lets the deck pick what to show and do:
+    expired, rate_limited, no_device, forbidden, scope or other."""
+
+    def __init__(self, message: str, kind: str = "other", retry_after: int | None = None):
+        super().__init__(message)
+        self.kind, self.retry_after = kind, retry_after
+
+    def body(self) -> dict:
+        b = {"error": str(self), "kind": self.kind}
+        if self.retry_after is not None:
+            b["retry_after"] = self.retry_after
+        return b
+
+
+def _retry_after(r: httpx.Response) -> int:
+    try:
+        return max(1, int(r.headers.get("Retry-After", "")))
+    except ValueError:
+        return 30
+
+
+def _image(images) -> str | None:
+    return ((images or [{}])[0] or {}).get("url")
+
+
+def _row(t: dict, image: str | None = None) -> dict:
+    """A song for the deck's lists (search, up next)."""
+    return {"name": t.get("name", ""), "sub": ", ".join(a["name"] for a in t.get("artists") or []),
+            "image": image or _image((t.get("album") or {}).get("images")), "uri": t.get("uri"),
+            "playable": t.get("is_playable", True) is not False and bool(t.get("uri"))}
 
 
 class Spotify:
@@ -35,6 +68,11 @@ class Spotify:
         self.device_name = device_name.lower()
         self._access, self._expires = "", 0.0
         self._ducked_from: int | None = None  # volume before Zoro started listening
+        self._limited_until = 0.0  # Spotify said "slow down": nobody calls it again before this
+        self._granted: set[str] | None = None  # scopes the current token has; None until the first token
+        self._last_device: str | None = None  # the device last seen playing, so play goes back there
+        self._no_device: tuple[float, bool] = (0.0, False)  # cached "no device at all" check while idle
+        self._contexts: dict[str, tuple[float, str, list[dict], bool]] = {}  # uri -> (at, name, rows, complete)
 
     # ---- auth ---------------------------------------------------------------
     @property
@@ -56,8 +94,12 @@ class Spotify:
         basic = base64.b64encode(f"{self._id}:{self._secret}".encode()).decode()
         r = await self._c.post(f"{ACCOUNTS}/api/token", data=form, timeout=10,
                                headers={"Authorization": f"Basic {basic}"})
+        if r.status_code in (400, 401):  # invalid_grant: the refresh token was revoked
+            raise SpotifyError("Spotify login expired — reconnect Spotify on the deck", "expired")
+        if r.status_code == 429:
+            raise SpotifyError("Spotify is busy — trying again shortly", "rate_limited", _retry_after(r))
         if r.status_code != 200:
-            raise SpotifyError("Spotify login expired — reconnect Spotify on the deck")
+            raise SpotifyError("Couldn't reach Spotify's sign-in — trying again shortly")
         return r.json()
 
     def _store(self, refresh: str) -> None:
@@ -68,6 +110,8 @@ class Spotify:
 
     def _set_access(self, tok: dict) -> None:
         self._access, self._expires = tok["access_token"], time.time() + tok.get("expires_in", 3600) - 60
+        if tok.get("scope") is not None:
+            self._granted = set(tok["scope"].split())
         if tok.get("refresh_token"):  # Spotify may rotate it
             self._store(tok["refresh_token"])
 
@@ -81,17 +125,24 @@ class Spotify:
         return self._access
 
     async def api(self, method: str, path: str, **kw) -> httpx.Response:
+        wait = self._limited_until - time.time()
+        if wait > 0:  # every caller (deck, voice, agent) waits out a rate limit here, without calling Spotify
+            raise SpotifyError("Spotify is busy — trying again shortly", "rate_limited", int(wait) + 1)
         for attempt in (0, 1):
             headers = {"Authorization": f"Bearer {await self._token(force=attempt == 1)}"}
             r = await self._c.request(method, f"{API}{path}", headers=headers, timeout=10, **kw)
             if r.status_code != 401:
                 break
         if r.status_code == 429:
-            raise SpotifyError(f"Spotify rate limit — try again in {r.headers.get('Retry-After', 'a few')}s")
+            wait = _retry_after(r)
+            self._limited_until = time.time() + wait
+            raise SpotifyError(f"Spotify rate limit — try again in {wait}s", "rate_limited", wait)
         if r.status_code == 403:
-            raise SpotifyError("Spotify refused that action (needs Premium or isn't allowed)")
+            if "scope" in r.text.lower():
+                raise SpotifyError("Reconnect Spotify on the deck to allow this", "scope")
+            raise SpotifyError("Spotify refused that action (needs Premium or isn't allowed)", "forbidden")
         if r.status_code == 404 and path.startswith("/me/player"):
-            raise SpotifyError("No Spotify device found — open Spotify on the Mac")
+            raise SpotifyError("No Spotify device found — open Spotify on the Mac", "no_device")
         if r.status_code >= 400:
             raise SpotifyError(f"Spotify error {r.status_code}")
         return r
@@ -104,39 +155,64 @@ class Spotify:
         p = r.json()
         item = p.get("item") or {}
         images = (item.get("album") or {}).get("images") or [{}]
+        dev = p.get("device") or {}
+        if dev.get("id") and dev.get("is_active", True):
+            self._last_device = dev["id"]
+        ctx = p.get("context") or {}
         return {
             "is_playing": p.get("is_playing", False),
             "title": item.get("name", ""),
             "artist": ", ".join(a["name"] for a in item.get("artists", [])),
             "art": images[0].get("url"),
+            "uri": item.get("uri"),
+            "context": {"type": ctx.get("type"), "uri": ctx.get("uri")} if ctx.get("uri") else None,
             "progress_ms": p.get("progress_ms") or 0,
             "duration_ms": item.get("duration_ms") or 0,
             "shuffle": p.get("shuffle_state", False),
-            "device": {"name": (p.get("device") or {}).get("name"),
-                       "volume": (p.get("device") or {}).get("volume_percent")},
+            "repeat": p.get("repeat_state") or "off",
+            "device": {"name": dev.get("name"), "volume": dev.get("volume_percent")},
         }
+
+    async def no_device(self) -> bool:
+        """Nothing playing: is that because no Spotify app is open at all? Checked at most every 30 s."""
+        at, none = self._no_device
+        if time.time() - at > 30:
+            none = not (await self.api("GET", "/me/player/devices")).json().get("devices")
+            self._no_device = (time.time(), none)
+        return none
 
     async def playlists(self, limit: int = 12) -> list[dict]:
         r = await self.api("GET", "/me/playlists", params={"limit": limit})
         return [{"name": p["name"], "uri": p["uri"], "image": ((p.get("images") or [{}])[0] or {}).get("url")}
                 for p in r.json().get("items", []) if p]
 
-    async def target_device(self) -> dict:
+    async def devices(self) -> list[dict]:
         devices = (await self.api("GET", "/me/player/devices")).json().get("devices", [])
-        pick = (next((d for d in devices if self.device_name and d["name"].lower() == self.device_name), None)
-                or next((d for d in devices if d["type"] == "Computer"), None)
-                or next((d for d in devices if d["is_active"]), None))
+        return [{"id": d["id"], "name": d["name"], "type": d.get("type"), "is_active": d.get("is_active", False),
+                 "volume_supported": d.get("supports_volume", True), "restricted": d.get("is_restricted", False)}
+                for d in devices if d and d.get("id")]
+
+    async def target_device(self) -> dict:
+        """Where play goes: what's playing, else where it last played, else the configured device, else a Mac."""
+        devices = (await self.api("GET", "/me/player/devices")).json().get("devices", [])
+        pick = (next((d for d in devices if d["is_active"]), None)
+                or next((d for d in devices if d["id"] == self._last_device), None)
+                or next((d for d in devices if self.device_name and d["name"].lower() == self.device_name), None)
+                or next((d for d in devices if d["type"] == "Computer"), None))
         if not pick:
-            raise SpotifyError("No Spotify device found — open Spotify on the Mac")
+            raise SpotifyError("No Spotify device found — open Spotify on the Mac", "no_device")
         return pick
 
-    async def play(self, uri: str | None = None) -> None:
+    async def play(self, uri: str | None = None, offset: str | None = None) -> None:
+        """`offset`: a song inside the `uri` album/playlist to start from, so the rest of it plays after."""
         dev = await self.target_device()
         if not dev["is_active"]:
             await self.api("PUT", "/me/player", json={"device_ids": [dev["id"]], "play": False})
         body = {}
         if uri:
             body = {"uris": [uri]} if uri.startswith("spotify:track:") else {"context_uri": uri}
+            if offset and "context_uri" in body:
+                body["offset"] = {"uri": offset}
         await self.api("PUT", "/me/player/play", params={"device_id": dev["id"]}, json=body)
 
     async def control(self, action: str, value: int | bool | None = None) -> None:
@@ -155,6 +231,16 @@ class Spotify:
             await self.api("PUT", "/me/player/volume", params={"volume_percent": max(0, min(100, int(value or 0)))})
         elif action == "shuffle":
             await self.api("PUT", "/me/player/shuffle", params={"state": str(bool(value)).lower()})
+        elif action == "seek":
+            await self.api("PUT", "/me/player/seek", params={"position_ms": max(0, int(value or 0))})
+        elif action == "repeat":
+            if value not in REPEAT:
+                raise SpotifyError(f"repeat must be one of {sorted(REPEAT)}")
+            await self.api("PUT", "/me/player/repeat", params={"state": value})
+        elif action == "transfer":
+            if not value or not isinstance(value, str):
+                raise SpotifyError("transfer needs a device id")
+            await self.api("PUT", "/me/player", json={"device_ids": [value], "play": True})
 
     async def duck(self, to: int = 20) -> None:
         """Lower the music while Zoro listens and speaks."""
@@ -216,3 +302,119 @@ class Spotify:
             raise SpotifyError(f"Nothing found on Spotify for {query!r}")
         await self.play(items[0]["uri"])
         return items[0]["name"]
+
+    # ---- browse -------------------------------------------------------------
+    async def search(self, query: str) -> list[dict]:
+        """Songs, albums, artists and playlists for the deck's search, best first per kind. Plays nothing."""
+        q = query.strip()[:100]
+        if not q:
+            return []
+        data = (await self.api("GET", "/search", params={"q": q, "type": "track,album,artist,playlist",
+                                                          "limit": 10})).json()
+        out = []
+        for t in [i for i in data.get("tracks", {}).get("items", []) if i]:
+            album = t.get("album") or {}
+            out.append({"kind": "track", **_row(t), "context_uri": album.get("uri")})
+        for a in [i for i in data.get("albums", {}).get("items", []) if i]:
+            out.append({"kind": "album", "name": a.get("name", ""), "image": _image(a.get("images")),
+                        "sub": ", ".join(x["name"] for x in a.get("artists") or []), "uri": a.get("uri")})
+        for a in [i for i in data.get("artists", {}).get("items", []) if i]:
+            out.append({"kind": "artist", "name": a.get("name", ""), "sub": "Artist",
+                        "image": _image(a.get("images")), "uri": a.get("uri")})
+        for p in [i for i in data.get("playlists", {}).get("items", []) if i]:
+            if (p.get("owner") or {}).get("id") == "spotify":  # editorial lists are blocked for new API apps
+                continue
+            out.append({"kind": "playlist", "name": p.get("name", ""), "image": _image(p.get("images")),
+                        "sub": (p.get("owner") or {}).get("display_name") or "Playlist", "uri": p.get("uri")})
+        return out
+
+    async def add_to_queue(self, uri: str) -> None:
+        await self.api("POST", "/me/player/queue", params={"uri": uri})
+
+    async def queue(self) -> list[dict]:
+        q = (await self.api("GET", "/me/player/queue")).json().get("queue") or []
+        return [{**_row(t, _image((t.get("album") or {}).get("images") or t.get("images"))), "playable": False}
+                for t in q if t]
+
+    async def _context_rows(self, ctx: dict, current: str | None) -> tuple[str, list[dict]]:
+        """An album's or playlist's songs; cached ~10 min so edits to your playlists show up soon."""
+        uri, kind = ctx["uri"], ctx["type"]
+        at, name, rows, complete = self._contexts.get(uri, (0.0, "", [], False))
+        if time.time() - at > 600 or (not complete and current and current not in {r["uri"] for r in rows}):
+            cid = uri.rsplit(":", 1)[-1]
+            if kind == "album":
+                a = (await self.api("GET", f"/albums/{cid}")).json()
+                name, art = a.get("name", ""), _image(a.get("images"))
+                rows = [_row(t, art) for t in (a.get("tracks") or {}).get("items", []) if t]
+                complete = True
+            else:
+                name = (await self.api("GET", f"/playlists/{cid}", params={"fields": "name"})).json().get("name", "")
+                rows, complete = [], False
+                for page in range(5):  # page until the current song shows up, at most ~500 songs
+                    r = (await self.api("GET", f"/playlists/{cid}/items",
+                                        params={"limit": 100, "offset": page * 100})).json()
+                    for it in r.get("items") or []:
+                        t = (it or {}).get("item") or (it or {}).get("track")  # "item" since Feb 2026
+                        if t and t.get("type", "track") == "track" and not t.get("is_local"):
+                            rows.append(_row(t))
+                    if not r.get("next") or page == 4:  # the end, or as far as we go: don't page again
+                        complete = True
+                        break
+                    if current and any(x["uri"] == current for x in rows):
+                        break  # found it; later songs are fetched if playback gets past these
+            self._contexts[uri] = (time.time(), name, rows, complete)
+        return name, rows
+
+    async def up_next(self, queue_only: bool = False) -> dict:
+        """What plays next: Spotify's own queue, then (full view) the album or your playlist from this song on."""
+        out = {"queue": await self.queue(), "context": None, "note": None}
+        if queue_only:
+            return out
+        np = await self.now_playing()
+        ctx = (np or {}).get("context")
+        if not ctx or ctx["type"] not in ("album", "playlist"):
+            return out
+        try:
+            name, rows = await self._context_rows(ctx, np.get("uri"))
+        except SpotifyError as e:
+            if e.kind not in ("forbidden", "scope", "other"):
+                raise  # a rate limit is the whole answer, not a fallback
+            out["note"] = "Spotify only lists songs in playlists you own"
+            return out
+        idx = next((i for i, r in enumerate(rows) if r["uri"] == np.get("uri")), None)
+        if idx is None:
+            out["context"] = {"name": name, "uri": ctx["uri"], "rows": rows[:100], "current": None}
+            if len(rows) >= 500:
+                out["note"] = "This playlist is long — showing its first songs"
+        else:
+            out["context"] = {"name": name, "uri": ctx["uri"], "rows": rows[idx:idx + 100], "current": 0}
+        return out
+
+    # ---- library ------------------------------------------------------------
+    def _need_library(self) -> None:
+        if self._granted is not None and not LIBRARY_SCOPES <= self._granted:
+            raise SpotifyError("Reconnect Spotify on the deck to enable likes", "scope")
+
+    async def is_saved(self, uri: str) -> bool:
+        self._need_library()
+        r = await self.api("GET", "/me/library/contains", params={"uris": uri})
+        return bool((r.json() or [False])[0])
+
+    async def set_saved(self, uri: str, on: bool) -> None:
+        self._need_library()
+        await self.api("PUT" if on else "DELETE", "/me/library", params={"uris": uri})
+
+
+def changed(prev: dict | None, cur: dict, elapsed_ms: float, slack_ms: int = 3000) -> bool:
+    """Whether a fresh /api/spotify answer is news for the deck: anything other than the position moving on
+    as expected (a seek, a skip or a pause elsewhere shows as the position jumping by more than slack)."""
+    if prev is None:
+        return True
+    a, b = prev.get("now") or {}, cur.get("now") or {}
+    strip = lambda d, n: {**d, "now": {k: v for k, v in n.items() if k != "progress_ms"} if n else d.get("now")}
+    if strip(prev, a) != strip(cur, b):
+        return True
+    if not b:
+        return False
+    expected = a.get("progress_ms", 0) + (elapsed_ms if a.get("is_playing") else 0)
+    return abs(b.get("progress_ms", 0) - expected) > slack_ms

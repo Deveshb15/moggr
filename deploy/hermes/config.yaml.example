@@ -20,9 +20,29 @@ agent:
 # tool_search only adds a round trip. Together: ~33.7k -> ~8-10k input tokens per call.
 platform_toolsets:
   api_server: [web, cronjob, memory, todo, delegation]   # + moggr MCP tools (deck_*, desk_weather, notify_deck, spotify_*); delegation = Sonnet sub-agents
+  cron: [web, delegation, memory, todo]                # unattended jobs (research, reminders): no browser, no terminal; cron adds the moggr MCP by default
 tools:
   tool_search:
     enabled: "off"
+# Zoro's own browser (2026-11-11, docs/plans/2026-11-11-003-*): real Chrome, headed, on the Bot Desktop screen,
+# one persistent profile shared with the takeover view, so logins survive restarts.
+browser:
+  headed: true                                   # headless is the strongest automation signal to Google
+  executable_path: /usr/bin/google-chrome-stable # real Chrome, not the packaged Chrome for Testing
+  user_data_dir: bot-desktop/browser-profile     # = Bot Desktop's profile; pinned so a stopped screen never means a throwaway profile
+  chromium_args: ["--disable-blink-features=AutomationControlled"]
+  inactivity_timeout: 600                        # multi-step tasks pause between calls
+bot_desktop:
+  auto_start: true                               # the screen starts when the browser needs it (idle stop stays 30 min)
+webapp:
+  enabled: true                                  # live view + takeover; 127.0.0.1:9120 only, reached over an SSH tunnel
+hooks:
+  pre_tool_call:
+    - matcher: "browser_exec|browser_cdp"
+      command: "/usr/local/lib/moggr/approve_outward.py"   # deploy/hermes/hooks/; root-owned so Zoro can't edit its own gate
+      # needs an entry in ~/.hermes/shell-hooks-allowlist.json, or the gateway silently skips it (check: hermes hooks list)
+      timeout: 10
+      fail_closed: true                          # a crashed gate blocks, never allows
 
 # ~/.hermes/.env (0600, never committed):
 #   ANTHROPIC_API_KEY=...   # "Devesh" Console org (auto-reload off)

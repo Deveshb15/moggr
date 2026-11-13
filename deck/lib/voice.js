@@ -3,7 +3,9 @@
 // each sentence is spoken as soon as it arrives.
 
 /** Voice-activity rules, kept pure so they can be tested. All times in ms, levels as RMS (0..1). */
-export const VAD = { strictFrames: 3, minLevel: 0.012, startRatio: 2.5, endSilence: 800, noSpeechTimeout: 6000, maxLength: 15000 };
+// ponytail: minLevel and startRatio are first guesses for the unprocessed mic (MIC); set them from the logged levels.
+export const VAD = { strictFrames: 3, minLevel: 0.004, startRatio: 2.5, endSilence: 600, noSpeechTimeout: 6000,
+  maxLength: 15000, floorWindowMs: 2000 };
 /** Follow-up window after Zoro answers: how long to wait for you to start talking again. */
 export const FOLLOW_UP_MS = 7000;
 /** Barge-in, tuned on the Moto's echo canceller (see the measured traces in app.test.mjs):
@@ -18,6 +20,27 @@ export const FOLLOW_UP_MS = 7000;
 // launcher has its own echo canceller (native capture + playback reference).
 export const BARGE = { voice: false, minLevel: 0.012, ratio: 3, holdMs: 100, calibrateMs: 400, floorMs: 400, decay: 0.85,
   thinkFrames: 8, thinkWindowMs: 800 }; // before Zoro speaks: ~0.4 s of actual voice, so a click or bump can't cancel your question
+
+/** Questions are recorded without phone-call processing: on the Moto, echo cancellation and noise suppression treat
+ *  speech from across the desk as noise. The mic is closed whenever Zoro talks, so there's no echo to cancel — turning
+ *  voice barge-in back on (BARGE.voice) turns them back on. */
+export const MIC = { echoCancellation: BARGE.voice, noiseSuppression: BARGE.voice, autoGainControl: true };
+
+/** Calibration overrides on top of `base`: only known keys, and only values of the same type. */
+export function tuned(base, over) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over && typeof over === "object" ? over : {})) {
+    if (k in base && typeof v === typeof base[k]) out[k] = v;
+  }
+  return out;
+}
+/** Set over Chrome remote debugging during calibration, e.g. localStorage["moggr.voiceTune"] =
+ *  '{"vad":{"endSilence":550},"mic":{"autoGainControl":false},"gate":{"min":10,"margin":3}}'; reload to apply. */
+export const TUNE = (() => {
+  try { return JSON.parse(globalThis.localStorage?.getItem("moggr.voiceTune") || "{}") || {}; } catch { return {}; }
+})();
+Object.assign(VAD, tuned(VAD, TUNE.vad));
+Object.assign(MIC, tuned(MIC, TUNE.mic));
 
 /** Peak-hold smoothing: rises instantly with your voice, falls gradually between syllables. */
 export const smooth = (prev, rms) => Math.max(rms, prev * BARGE.decay);
@@ -35,6 +58,43 @@ export function vadStep({ elapsed, heardSpeechAt, lastLoudAt, maxLevel = 0, noSp
 }
 
 export const isLoud = (rms, floor) => rms > Math.max(VAD.minLevel, floor * VAD.startRatio);
+
+/** Classifies each 50 ms mic level. A turn you started counts speech from the very first frame: its floor is the
+ *  quietest level of the last VAD.floorWindowMs (the gaps between words keep that at room level), seeded with the
+ *  previous turn's floor. Follow-ups open on their own, so they first learn the room for 300 ms (music must not open
+ *  a turn) and then need several loud frames in a row — a click or a breath doesn't count. */
+export function levelTracker({ strict = false, seed = null } = {}) {
+  const recent = [], quiet = [];
+  let floor = seed ?? 1, run = 0;
+  return {
+    get floor() { return floor; },
+    step(rms, elapsed) {
+      if (strict && elapsed < 300) {
+        quiet.push(rms);
+        floor = quiet.reduce((a, b) => a + b) / quiet.length;
+        return { loud: false, speech: false };
+      }
+      if (!strict) {
+        recent.push([elapsed, rms]);
+        while (recent[0][0] < elapsed - VAD.floorWindowMs) recent.shift();
+        floor = Math.min(...recent.map((r) => r[1]), seed != null && elapsed < VAD.floorWindowMs ? seed : Infinity);
+      }
+      const loud = isLoud(rms, floor);
+      run = loud ? run + 1 : 0;
+      return { loud, speech: run >= (strict ? VAD.strictFrames : 1) };
+    },
+  };
+}
+
+const pct = (xs, p) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(p * xs.length))] : 0);
+
+/** One log line per turn: how long each stage took (ms), "-" where the turn never got there. */
+export function turnSummary(m) {
+  const d = (a, b) => (m[a] != null && m[b] != null ? m[b] - m[a] : "-");
+  return `mic=${d("start", "mic")} speech=${d("mic", "speech")} eos=${d("speech", "eos")} stt=${d("sent", "heard")}` +
+    ` say=${d("heard", "say1")} tts=${d("say1", "tts1")} play=${d("tts1", "play1")} answer=${d("eos", "play1")}` +
+    ` total=${d("start", "end")}`;
+}
 
 /** True once your voice has stayed above Zoro's own echo long enough to count as an interruption. */
 export function bargeStep({ rms, echoFloor, loudSince, now }) {
@@ -102,24 +162,34 @@ export function bargeWatch(roomFloor = 0) {
 const rmsOf = (buf) => Math.sqrt(buf.reduce((a, v) => a + v * v, 0) / buf.length);
 
 async function openMic() {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-  });
-  const ctx = new AudioContext();
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 1024;
-  ctx.createMediaStreamSource(stream).connect(analyser);
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...MIC } });
+  let ctx, analyser;
+  try {
+    ctx = new AudioContext();
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+  } catch (e) {
+    stream.getTracks().forEach((t) => t.stop()); // never leave the mic open (and the wake word locked out)
+    ctx?.close();
+    throw e;
+  }
   const buf = new Float32Array(analyser.fftSize);
+  const s = stream.getAudioTracks()[0]?.getSettings?.() || {};
   return {
     stream,
+    settings: `ec=${s.echoCancellation} ns=${s.noiseSuppression} agc=${s.autoGainControl} rate=${s.sampleRate}`,
     level: () => { analyser.getFloatTimeDomainData(buf); return rmsOf(buf); },
     close: () => { stream.getTracks().forEach((t) => t.stop()); ctx.close(); }, // frees the mic for the wake word
   };
 }
 
-export function createVoice({ post, onState }) {
+let lastFloor = null; // the room's level at the end of the last turn: the next one starts from it
+
+export function createVoice({ post, onState, log = () => {}, native = null }) {
   let state = "idle";
   let cancelRec = null; // stops recording early (tap while listening)
+  let turnWaiter = null, earlyAudio = null; // a wake turn the phone records itself (see nativeRecord)
   let stopSpeech = null; // stops Zoro mid-reply (tap or barge-in)
   const set = (s, extra = {}) => { state = s; onState({ state: s, ...extra }); };
 
@@ -152,57 +222,108 @@ export function createVoice({ post, onState }) {
   /** Record one utterance. `carry`: a recording started on the still-open mic the moment you cut in.
    *  (Audio from while Zoro was talking is useless: the phone's echo canceller crushes your voice then.)
    *  Returns { blob, mic, floor }; the caller closes the mic (or keeps it for voice barge-in). */
-  async function record({ noSpeechTimeout, carry = null, strict = false, opened = null }) {
+  async function record({ noSpeechTimeout, carry = null, strict = false, opened = null, mark = () => {} }) {
     const interrupting = !!carry;
-    const { mic, rec, parts } = carry || startRecorder(await (opened || openMic()));
+    let started = carry;
+    if (!started) {
+      const m = await (opened || openMic());
+      try { started = startRecorder(m); } catch (e) { m.close(); throw e; }
+    }
+    const { mic, rec, parts } = started;
     const t0 = performance.now();
-    let floor = interrupting ? 0.01 : 1, heardSpeechAt = interrupting ? 0 : null, lastLoudAt = 0, maxLevel = 0, loudFrames = 0;
-    const quiet = [];
+    const lv = levelTracker({ strict: strict && !interrupting, seed: interrupting ? 0.01 : lastFloor });
+    let heardSpeechAt = interrupting ? 0 : null, lastLoudAt = 0, maxLevel = 0;
+    const levels = [];
+    let tick;
     const outcome = await new Promise((resolve) => {
       cancelRec = () => resolve(heardSpeechAt == null ? "cancel" : "stop");
-      const tick = setInterval(() => {
+      tick = setInterval(() => {
         const rms = mic.level();
         const elapsed = performance.now() - t0;
         maxLevel = Math.max(maxLevel, rms);
-        if (!interrupting && elapsed < 300) {
-          // Room noise (exactly 0 when noise suppression gates it). Follow-ups use the average so background
-          // music doesn't open a turn; a turn you started uses the quietest moment, in case you talk right away.
-          quiet.push(rms);
-          floor = strict ? quiet.reduce((a, b) => a + b) / quiet.length : Math.min(floor, rms);
-        }
-        else if (isLoud(rms, floor)) {
-          // Follow-ups open on their own, so a click or a breath must not count: ask for ~150 ms of unbroken voice.
-          if (++loudFrames >= (strict ? VAD.strictFrames : 1)) heardSpeechAt ??= elapsed;
-          lastLoudAt = elapsed;
-        } else loudFrames = 0;
+        levels.push(rms);
+        const { loud, speech } = lv.step(rms, elapsed);
+        if (speech && heardSpeechAt == null) { heardSpeechAt = elapsed; mark("speech"); }
+        if (loud) lastLoudAt = elapsed;
         const step = vadStep({ elapsed, heardSpeechAt, lastLoudAt, maxLevel, noSpeechTimeout, strict });
-        globalThis.__moggrTrace?.push(["rec", Math.round(elapsed), +rms.toFixed(4), +floor.toFixed(4)]); // tuning aid
-        if (step !== "wait") { clearInterval(tick); resolve(step); }
+        globalThis.__moggrTrace?.push(["rec", Math.round(elapsed), +rms.toFixed(4), +lv.floor.toFixed(4)]); // tuning aid
+        if (step !== "wait") resolve(step);
       }, 50);
     });
+    clearInterval(tick); // also after a tap cancelled it, so level reads stop right away
     cancelRec = null;
     const done = new Promise((r) => (rec.onstop = r));
     rec.stop();
     await done;
     const blob = new Blob(parts, { type: "audio/webm" });
     globalThis.__moggrBlobs?.push(blob); // tuning aid: inspect what was sent
-    return { blob: outcome === "stop" && blob.size > 2000 ? blob : null, mic, floor: Math.min(floor, 0.02) };
+    mark("eos");
+    if (!strict) lastFloor = lv.floor;
+    const f = (x) => x.toFixed(4);
+    const stats = `reason=${outcome} speechAt=${heardSpeechAt == null ? "-" : Math.round(heardSpeechAt)}` +
+      ` lastLoud=${Math.round(lastLoudAt)} floor=${f(lv.floor)} p50=${f(pct(levels, 0.5))} p90=${f(pct(levels, 0.9))}` +
+      ` max=${f(maxLevel)} bytes=${blob.size}`;
+    // the server treats under 1000 bytes as silence too; a quick "stop" is about that size
+    return { blob: outcome === "stop" && blob.size > 1000 ? blob : null, mic, floor: Math.min(lv.floor, 0.02), stats };
   }
 
-  const speakPiece = (text, signal) =>
-    fetch("/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }), signal })
+  /** A wake turn the phone records itself, from just before "Hey Zoro" to the end of the question, so no words
+   *  are lost while a web mic would open. Resolves { blob } (null: no speech or cancelled) or { fallback } when the
+   *  recording can't be read, so the caller records on the web mic instead. */
+  function nativeRecord(at, mark) {
+    return new Promise((resolve) => {
+      const finish = (outcome) => { clearTimeout(timer); turnWaiter = cancelRec = null; resolve(outcome); };
+      const timer = setTimeout(() => { native?.cancelTurn?.(); finish("timeout"); }, VAD.maxLength + VAD.noSpeechTimeout + 4000);
+      cancelRec = () => { native?.cancelTurn?.(); finish("cancel"); };
+      turnWaiter = { at, finish };
+      if (earlyAudio?.at === at) finish(earlyAudio.outcome);
+      earlyAudio = null;
+    }).then((outcome) => {
+      mark("eos");
+      if (outcome !== "done") return { blob: null, stats: `native outcome=${outcome}` };
+      const b64 = native?.readTurn?.(String(at)) || "";
+      if (!b64) return { fallback: true };
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      return { blob: new Blob([bytes], { type: "audio/wav" }), stats: `native outcome=done bytes=${bytes.length}` };
+    });
+  }
+
+  /** From the launcher: the phone finished recording wake turn `at` ("done", "none" or "cancel"). */
+  function turnAudio(at, outcome) {
+    if (turnWaiter?.at === at) return turnWaiter.finish(outcome);
+    if (state === "listening") earlyAudio = { at, outcome }; // arrived before the chime finished
+    else if (outcome === "done") native?.readTurn?.(String(at)); // nobody wants it: reading deletes it
+  }
+
+  const speakPiece = (text, signal, turnId) =>
+    fetch("/api/speak", { method: "POST", body: JSON.stringify({ text }), signal,
+      headers: { "Content-Type": "application/json", ...(turnId && { "X-Moggr-Turn": turnId }) } })
       .then((r) => (r.ok ? r.blob() : null)).catch(() => null);
 
   /** One turn: listen, stream Zoro's answer and speak it sentence by sentence as it arrives.
    *  Returns { reply } to keep the conversation going, { end: caption } to finish it, or (voice barge-in
    *  only) { carry } with you already being recorded. */
-  async function turn({ followUp, carry }) {
+  async function turn({ followUp, carry, id, t0 = performance.now(), nativeAt = null }) {
+    const marks = { start: 0 };
+    const mark = (k) => (marks[k] ??= Math.round(performance.now() - t0));
+    const done = (reason, out) => { mark("end"); log(`turn end turn=${id} reason=${reason} ${turnSummary(marks)}`); return out; };
     set("listening", followUp ? { caption: "" } : {});
-    const opened = carry ? null : openMic(); // opening takes ~0.4 s: do it during the chime so your first word isn't cut
-    opened?.catch(() => {}); // a refusal surfaces from record() below
-    if (!carry) await beep(!followUp);
-    const { blob, mic, floor } = await record({ noSpeechTimeout: followUp ? FOLLOW_UP_MS : VAD.noSpeechTimeout, carry, strict: followUp, opened });
-    if (!blob) { mic.close(); return { end: followUp ? "" : "Didn't hear anything" }; }
+    const webRecord = async () => {
+      const opened = carry ? null : openMic(); // opening takes ~0.4 s: do it during the chime so your first word isn't cut
+      opened?.then((m) => { mark("mic"); log(`mic open turn=${id} dt=${marks.mic} ${m.settings}`); }, () => {}); // a refusal surfaces from record()
+      if (!carry) await beep(!followUp);
+      return record({ noSpeechTimeout: followUp ? FOLLOW_UP_MS : VAD.noSpeechTimeout, carry, strict: followUp, opened, mark });
+    };
+    let rec;
+    if (nativeAt) {
+      await beep(true); // over the phone's own recording; the server ignores it
+      const n = await nativeRecord(nativeAt, mark);
+      if (n.fallback) log(`native turn=${id} unreadable: web mic`);
+      rec = n.fallback ? await webRecord() : { ...n, mic: { close() {}, level: () => 0 }, floor: lastFloor ?? VAD.minLevel };
+    } else rec = await webRecord();
+    const { blob, mic, floor, stats } = rec;
+    log(`vad end turn=${id} dt=${marks.eos} ${stats}`);
+    if (!blob) { mic.close(); return done("no-speech", { end: followUp ? "" : "Didn't hear anything" }); }
     set("thinking", { heard: "" });
 
     const ctrl = new AbortController();
@@ -216,12 +337,15 @@ export function createVoice({ post, onState }) {
 
     let synth = Promise.resolve(); // one sentence at a time, in order (the server synthesizes one at a time anyway)
     const reading = (async () => {
-      const r = await fetch(`/api/voice?follow_up=${followUp}`, { method: "POST", body: blob, headers: { "Content-Type": "audio/webm" }, signal: ctrl.signal });
+      mark("sent");
+      const r = await fetch(`/api/voice?follow_up=${followUp}`, { method: "POST", body: blob, signal: ctrl.signal,
+        headers: { "Content-Type": blob.type || "audio/webm", "X-Moggr-Turn": id } });
       if (!r.ok) return (result = { type: "error", error: r.status === 409 ? "Zoro is still answering" : "Zoro didn't answer" });
       for await (const ev of ndjson(r.body)) {
-        if (ev.type === "heard") set("thinking", { heard: (heard = ev.text) });
+        if (ev.type === "heard") { mark("heard"); set("thinking", { heard: (heard = ev.text) }); }
         else if (ev.type === "say") {
-          pieces.push((synth = synth.then(() => speakPiece(ev.text, ctrl.signal)))); // queued behind the previous one
+          mark("say1");
+          pieces.push((synth = synth.then(() => speakPiece(ev.text, ctrl.signal, id)))); // queued behind the previous one
           spoken += (spoken ? " " : "") + ev.text;
         }
         else result = ev;
@@ -231,24 +355,27 @@ export function createVoice({ post, onState }) {
     for (let next; (next = await pieces.next()) && !by;) {
       const audio = await next;
       if (!audio || by) continue;
+      mark("tts1");
       set("speaking", { heard, caption: spoken });
       const url = URL.createObjectURL(audio);
       player = new Audio(url);
-      player.onplaying = () => barge?.playing(performance.now());
+      player.onplaying = () => { mark("play1"); barge?.playing(performance.now()); };
       await new Promise((r) => { player.onended = player.onerror = r; player.play().catch(r); });
       URL.revokeObjectURL(url);
     }
     await reading;
     clearInterval(watch);
     stopSpeech = null;
-    if (by === "voice") return { carry: startRecorder(mic) }; // Zoro is silent now: record you on the open mic
+    if (by === "voice") { // Zoro is silent now: record you on the open mic
+      try { return { carry: startRecorder(mic) }; } catch (e) { mic.close(); throw e; }
+    }
     if (barge) mic.close();
-    if (by === "tap") return { end: spoken };
-    if (result.type === "end") return { end: followUp ? "" : "Didn't catch that" };
-    if (result.type !== "done") return { end: result.error || "Zoro didn't answer" };
+    if (by === "tap") return done("tap", { end: spoken });
+    if (result.type === "end") return done("not-heard", { end: followUp ? "" : "Didn't catch that" });
+    if (result.type !== "done") return done("error", { end: result.error || "Zoro didn't answer" });
     if (result.earcon) await beep(false);
     const caption = result.reply?.trim() || spoken || "Done";
-    return result.end ? { end: caption } : { reply: caption };
+    return done("answered", result.end ? { end: caption } : { reply: caption });
   }
 
   /** Read a notification aloud after a chime, with the music down. Only when Zoro is idle; a tap stops it. */
@@ -279,16 +406,21 @@ export function createVoice({ post, onState }) {
   }
 
   /** Start a conversation; tap while listening sends early, tap while Zoro thinks or speaks ends it. */
-  async function talk() {
+  /** `wakeAt`: the wake word's time on the phone, so the phone's and the server's log lines of this turn match. */
+  async function talk({ wakeAt, nativeCapture = false } = {}) {
     if (state === "listening") return cancelRec?.();
     if (state !== "idle") return stopSpeech?.(); // thinking or speaking: stop Zoro and end the conversation
     let caption = "", ducking = null;
+    const base = wakeAt ? `w${wakeAt}` : `t${Date.now()}`;
+    let t0 = performance.now();
     try {
       set("listening");
       ducking = post("/api/duck").catch(() => {}); // music down for the whole conversation, without delaying the chime
+      log(`turn start turn=${base}.0 src=${wakeAt ? "wake" : "tap"}` + (Object.keys(TUNE).length ? ` tune=${JSON.stringify(TUNE)}` : ""));
       let followUp = false, carry = null;
-      for (;;) {
-        const t = await turn({ followUp, carry });
+      for (let n = 0; ; n++) {
+        const t = await turn({ followUp, carry, id: `${base}.${n}`, t0, nativeAt: nativeCapture && n === 0 ? wakeAt : null });
+        t0 = performance.now(); // a follow-up is timed from when it starts listening
         if (t.end !== undefined) { caption = t.end || caption; break; } // silent follow-up keeps the last answer
         caption = t.reply ?? caption;
         carry = t.carry || null; // you talked over Zoro: keep that recording going, no chime
@@ -302,5 +434,5 @@ export function createVoice({ post, onState }) {
     }
   }
 
-  return { talk, announce, get state() { return state; } };
+  return { talk, announce, turnAudio, get state() { return state; } };
 }

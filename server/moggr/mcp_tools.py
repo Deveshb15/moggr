@@ -5,6 +5,7 @@ import uuid
 from mcp.server.mcpserver import MCPServer
 
 from .events import Hub
+from .pages import PageError, Pages
 from .spotify import Spotify, SpotifyError
 from .voice import Sentences
 from .weather import Weather
@@ -12,7 +13,14 @@ from .weather import Weather
 DECK_APPS = ["home", "music", "clock", "zoro", "weather", "world", "focus", "apps", "launcher"]
 
 
-def build(spotify: Spotify, weather: Weather, hub: Hub) -> MCPServer:
+def notify(hub: Hub, title: str, body: str = "", speak: bool = True) -> None:
+    """A deck notice: shown on the desk and, with speak, read aloud (also used by the research watcher)."""
+    split = Sentences()
+    hub.publish("notify", id=uuid.uuid4().hex[:12], at=int(time.time()), title=title, body=body,
+                speak=bool(speak), say=split.feed(f"{title}. {body} ") + split.flush())
+
+
+def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = None) -> MCPServer:
     mcp = MCPServer("moggr", instructions=(
         "Controls the user's desk: the phone deck on their desk (a small landscape screen with apps) and "
         "Spotify playback on their Mac. Use deck_open / deck_focus for anything shown on the deck."))
@@ -44,10 +52,14 @@ def build(spotify: Spotify, weather: Weather, hub: Hub) -> MCPServer:
         title, body = title.strip()[:120], body.strip()[:600]
         if not title:
             return "error: title is required"
-        split = Sentences()
-        hub.publish("notify", id=uuid.uuid4().hex[:12], at=int(time.time()), title=title, body=body,
-                    speak=bool(speak), say=split.feed(f"{title}. {body} ") + split.flush())
+        notify(hub, title, body, speak)
         return "shown on the desk" + (" and spoken" if speak else "")
+
+    @mcp.tool()
+    async def deck_battery() -> str:
+        """The desk phone's battery: percent, whether it's charging, and roughly how many hours are left."""
+        from .intents import spoken_battery
+        return spoken_battery(hub.battery)
 
     @mcp.tool()
     async def desk_weather() -> dict:
@@ -63,9 +75,10 @@ def build(spotify: Spotify, weather: Weather, hub: Hub) -> MCPServer:
             return {"error": str(e)}
 
     @mcp.tool()
-    async def spotify_control(action: str, value: int | None = None) -> str:
+    async def spotify_control(action: str, value: int | str | None = None) -> str:
         """Control Spotify on the user's Mac. action: play, pause, toggle, next, previous,
-        volume (value 0-100), shuffle (value 1 on / 0 off)."""
+        volume (value 0-100), shuffle (value 1 on / 0 off), seek (value: position in ms),
+        repeat (value: "off", "context" for the whole album/playlist, or "track")."""
         try:
             await spotify.control(action, value)
             return "ok"
@@ -80,5 +93,20 @@ def build(spotify: Spotify, weather: Weather, hub: Hub) -> MCPServer:
             return f"playing {await spotify.search_play(query, kind)}"
         except SpotifyError as e:
             return f"error: {e}"
+
+    @mcp.tool()
+    async def publish_page(title: str, content: str, notify: bool = True) -> str:
+        """Publish a web page Devesh asked for and get its link. content: a full HTML page (preferred), or plain
+        text / Markdown, which is shown as a simple readable page. notify=true also sends the link to Devesh on
+        Telegram. The link is unlisted, not private: never include email contents, addresses, phone numbers,
+        calendar details or anything remembered about other people unless Devesh asked for that exact page."""
+        if pages is None:
+            return "error: page publishing isn't set up"
+        try:
+            url, sent = await pages.publish(title, content, notify)
+        except PageError as e:
+            return f"error: {e}"
+        tail = " — link sent to Telegram" if sent else (" — but the Telegram message failed" if notify else "")
+        return f"published: {url} (unlisted, not private){tail}"
 
     return mcp

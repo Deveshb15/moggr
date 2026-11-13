@@ -48,7 +48,7 @@ def normalize(text: str) -> str:
 
 def match(text: str) -> tuple | None:
     """Return (kind, arg) for a clear command, else None. Kinds: end, pause, resume, next, previous,
-    volume, louder, quieter, play, open, focus, weather, time."""
+    volume, louder, quieter, play, open, focus, weather, time, battery."""
     t = normalize(text)
     if not t or re.search(r"\b(and|then|also|after that|but)\b", t):
         return None  # compound or chatty: let Hermes handle it
@@ -79,6 +79,9 @@ def match(text: str) -> tuple | None:
         return ("open", APPS[m[4]]) if m[4] in APPS else None
     if m := re.fullmatch(r"(what'?s |what is |how'?s |how is )?(the )?weather( like)?( (in|at) (bangalore|bengaluru|mumbai))?( (today|now|right now|outside))?", t):
         return ("weather", "Mumbai" if m[6] == "mumbai" else "Bangalore")
+    if re.fullmatch(r"(how'?s |how is |what'?s |what is |check )?(the |your |my )?(deck'?s? |phone'?s? )?battery( level| life)?( like)?"
+                    r"|how much battery( is left| do you have| left)?|(is the|are you) (deck |phone )?charging", t):
+        return ("battery", None)
     if m := re.fullmatch(r"(what time is it|what'?s the time|what is the time|time|current time|tell me the time)( (in|at) (.+?))?( (right )?now)?", t):
         place = m[4] or "here"
         return ("time", place) if place in ZONES else None
@@ -90,13 +93,22 @@ def match(text: str) -> tuple | None:
     return None
 
 
+def spoken_battery(b: dict | None) -> str:
+    if not b:
+        return "I don't know the deck's battery yet."
+    pct = round(b["level"] * 100)
+    if b["charging"]:
+        return f"The deck is at {pct} percent and charging."
+    return f"The deck is at {pct} percent, about {b['hours']} hours left."
+
+
 def spoken_time(place: str, now: datetime | None = None) -> str:
     now = (now or datetime.now(ZoneInfo("UTC"))).astimezone(ZoneInfo(ZONES[place]))
     clock = now.strftime("%-I:%M %p")
     return f"It's {clock}." if place == "here" else f"It's {clock} in {place.title()}."
 
 
-async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool) -> dict:
+async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, battery: dict | None = None) -> dict:
     """Carry out a matched command. Returns {"say": text?, "earcon": bool?, "end": bool}:
     commands end the conversation (a chime, or a short spoken confirmation); questions keep it open."""
     from .spotify import SpotifyError
@@ -139,6 +151,8 @@ async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool) -> d
                            f"High of {city['hi']}, low of {city['lo']}.", "end": False}
         if kind == "time":
             return {"say": spoken_time(arg), "end": False}
+        if kind == "battery":
+            return {"say": spoken_battery(battery), "end": False}
     except SpotifyError as e:
         return {"say": str(e).split(" — ")[0] + ".", "end": True}
     raise ValueError(f"unknown intent {kind}")

@@ -76,21 +76,31 @@ class Sentences:
                 s = s[: CHUNK * 2].rsplit(" ", 1)[0]
             # The first piece decides how soon Zoro starts talking: speak a long opener in two parts.
             head = re.match(r"(.{15,60}?[,:;—])\s+(.+)", s) if not self.spoken and len(s) > 50 else None
+            pieces = list(head.groups()) if head else [s]
+            if not head and not self.spoken and len(s) > 90:  # no early comma: cut at a word before 60 chars
+                cut = s.rfind(" ", 20, 60)
+                pieces = [s[:cut], s[cut + 1:]] if cut > 0 else pieces
             self.spoken += len(s)
-            out.extend(head.groups() if head else [s])
+            out.extend(pieces)
         return out
 
 
-async def transcribe_cloud(http, key: str, audio: bytes, timeout: float = 3.0) -> str:
+# A wake turn the phone recorded itself starts with the wake phrase: "Hey Zoro, what time is it?"
+WAKE_PHRASE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay|a)\W+)?(?:zoro|zorro|soro|sorro|sorrow|zero)\b\W*", re.I)
+
+
+def strip_wake(text: str) -> str:
+    return WAKE_PHRASE.sub("", text, count=1).strip()
+
+
+async def transcribe_cloud(http, key: str, audio: bytes, timeout: float = 3.0, ctype: str = "audio/webm") -> str:
     """OpenAI gpt-transcribe: ~4x faster than Whisper on the droplet's CPU. Raises on any failure."""
-    t = time.perf_counter()
+    wav = ctype.startswith("audio/wav")
     r = await http.post(OPENAI_STT, headers={"Authorization": f"Bearer {key}"}, timeout=timeout,
                         data={"model": "gpt-transcribe", "languages[]": ["en"], "keywords[]": KEYWORDS},
-                        files={"file": ("turn.webm", audio, "audio/webm")})
+                        files={"file": ("turn.wav" if wav else "turn.webm", audio, "audio/wav" if wav else "audio/webm")})
     r.raise_for_status()
-    text = clean_transcript(r.json().get("text", "").strip())
-    log.info("stt cloud %.2fs: %r", time.perf_counter() - t, text[:80])
-    return text
+    return clean_transcript(r.json().get("text", "").strip())
 
 
 class Voice:
@@ -124,15 +134,13 @@ class Voice:
 
     def transcribe(self, audio: bytes) -> str:
         with self._lock:
-            t = time.perf_counter()
             segments, _ = self._stt().transcribe(io.BytesIO(audio), language="en", beam_size=1, vad_filter=True,
                                                     initial_prompt=VOCAB, condition_on_previous_text=False)
-            text = clean_transcript(" ".join(s.text.strip() for s in segments).strip())
-            log.info("stt %.2fs: %r", time.perf_counter() - t, text[:80])
-            return text
+            return clean_transcript(" ".join(s.text.strip() for s in segments).strip())
 
     def speak(self, text: str) -> bytes:
         """Synthesize one chunk of text to WAV bytes."""
+        asked = time.perf_counter()
         with self._tts_lock:
             t = time.perf_counter()
             samples, rate = self._tts().create(text, voice=self.voice, speed=1.05, lang="en-us")
@@ -142,5 +150,5 @@ class Voice:
                 w.setsampwidth(2)
                 w.setframerate(rate)
                 w.writeframes((samples.clip(-1, 1) * 32767).astype("<i2").tobytes())
-            log.info("tts %.2fs for %d chars", time.perf_counter() - t, len(text))
+            log.info("tts wait=%dms synth=%dms chars=%d", (t - asked) * 1000, (time.perf_counter() - t) * 1000, len(text))
             return buf.getvalue()

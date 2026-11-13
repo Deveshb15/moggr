@@ -38,6 +38,10 @@ from moggr.spotify import SpotifyError
     ("What time is it?", ("time", "here")),
     ("Time in Dubai", ("time", "dubai")),
     ("What's the time in New York right now?", ("time", "new york")),
+    ("How's the battery?", ("battery", None)),
+    ("Hey Zoro, battery level", ("battery", None)),
+    ("How much battery is left?", ("battery", None)),
+    ("Is the deck charging?", ("battery", None)),
 ])
 def test_clear_commands_match(said, expected):
     assert match(said) == expected
@@ -51,6 +55,7 @@ def test_clear_commands_match(said, expected):
     "What time is it in Atlantis?",
     "Play something",                         # too vague to pick for you
     "Is it going to rain tomorrow?",
+    "How do I make my laptop battery last longer?",  # a question for Hermes, not the deck's own battery
     "",
 ])
 def test_everything_else_goes_to_hermes(said):
@@ -127,3 +132,11 @@ def test_stop_stays_quiet_when_spotify_is_offline():
 def test_spotify_errors_are_spoken_briefly():
     res, _, _ = run(("next", None), spotify=FakeSpotify(fail=True))
     assert res == {"say": "No Spotify device found.", "end": True}
+
+
+def test_battery_is_answered_from_the_decks_last_report():
+    ask = lambda b: asyncio.run(intents.run(("battery", None), spotify=None, weather=None, publish=None,
+                                            follow_up=False, battery=b))
+    assert ask(None) == {"say": "I don't know the deck's battery yet.", "end": False}
+    assert ask({"level": 0.64, "charging": False, "hours": 14})["say"] == "The deck is at 64 percent, about 14 hours left."
+    assert ask({"level": 0.8, "charging": True, "hours": 17})["say"] == "The deck is at 80 percent and charging."

@@ -2,12 +2,15 @@ package dev.moggr.launcher
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.KeyguardManager
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -23,16 +26,37 @@ import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
 
 const val OFFLINE_URL = "file:///android_asset/offline.html"
+/** Whether moggr holds the screen on, and the window brightness override (-1 = the phone's own setting). */
+data class Screen(val keepOn: Boolean, val brightness: Float)
+
+/** Awake, the deck holds the screen on (over the lock screen too) until the power button; Sleep lets it time out. */
+fun screenPolicy(asleep: Boolean) =
+    if (asleep) Screen(false, 0f) // black now; the phone's own timeout then turns the panel off
+    else Screen(true, WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
 
 class HomeActivity : Activity() {
     private lateinit var web: WebView
-    private val bridge by lazy { Bridge(applicationContext) }
+    private val bridge by lazy { Bridge(applicationContext) { ev -> runOnUiThread { onScreenEvent(ev) } } }
+    private var asleep = false
+    private var pendingWake = false // a wake word that arrived before the page could answer: answered once it loads
+    private var pageReady = false
+    private var wakeAt = 0L // the wake word's time on the phone: the turn id that ties its log lines together
+    private var pendingTurn: String? = null // a wake turn's recording that finished before the page had answered the wake
+    private var applied: Screen? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setDecorFitsSystemWindows(false)
         CookieManager.getInstance().setAcceptCookie(true)
+        setShowWhenLocked(true) // a desk display: power-on shows the deck, not the (swipe) lock screen
+        window.attributes = window.attributes.apply { preferredRefreshRate = 60f } // the panel's 120 Hz buys a desk display nothing
+        // A relaunched task keeps its original intent (stateNotNeeded restores with no bundle), so check it's fresh.
+        val freshWake = intent?.action == WakeWordService.ACTION_WAKE &&
+            (SystemClock.elapsedRealtime() - intent.getLongExtra(WakeWordService.EXTRA_AT, 0)) in 0L until 15_000L // negative: from before a reboot
+        if (freshWake) {
+            pendingWake = true; wakeAt = intent.getLongExtra(WakeWordService.EXTRA_AT, 0)
+            Log.i("moggr", "act wake turn=w$wakeAt cold=true")
+        }
         web = newWebView()
         setContentView(web)
         web.loadUrl(intent?.dataString?.takeIf(::isOwnUrl) ?: HOME_URL)
@@ -58,9 +82,44 @@ class HomeActivity : Activity() {
         super.onResume()
         bridge.invalidateApps() // apps may have been installed or removed meanwhile
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            WakeWordService.start(this) // must start while visible; it keeps running behind other apps
+            WakeWordService.start(this, asleep) // must start while visible; it keeps running behind other apps
         }
         immersive()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        web.onResume()
+        applyScreen()
+    }
+
+    override fun onStop() {
+        web.onPause() // page goes hidden: no rendering, throttled timers; the event stream stays up for notices
+        super.onStop()
+    }
+
+    /** From the page: "sleep" / "awake" (Sleep button, notices), "turn" (a voice turn starts: wake up). */
+    private fun onScreenEvent(ev: String) {
+        when (ev) {
+            "sleep" -> setAsleep(true)
+            "awake", "turn" -> setAsleep(false)
+        }
+    }
+
+    /** Sleep lasts through screen-off and power-on: only a tap on the deck ends it (and turns "Hey Zoro" back on). */
+    private fun setAsleep(on: Boolean) {
+        if (on != asleep) WakeWordService.requestSleep(this, on)
+        asleep = on
+        applyScreen()
+    }
+
+    private fun applyScreen() {
+        val s = screenPolicy(asleep)
+        if (s == applied) return
+        applied = s
+        if (s.keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.attributes = window.attributes.apply { screenBrightness = s.brightness }
     }
 
     override fun onPause() {
@@ -78,13 +137,40 @@ class HomeActivity : Activity() {
         super.onNewIntent(intent)
         val data = intent.dataString
         when {
-            intent.action == WakeWordService.ACTION_WAKE ->
-                if (isOwnUrl(web.url)) web.evaluateJavascript("window.moggr && window.moggr.wake && window.moggr.wake()", null)
+            intent.action == WakeWordService.ACTION_TURN_AUDIO -> {
+                val at = intent.getLongExtra(WakeWordService.EXTRA_AT, 0)
+                val outcome = intent.getStringExtra(WakeWordService.EXTRA_OUTCOME)?.takeIf { it.matches(Regex("[a-z]+")) } ?: "none"
+                val js = "window.moggr && window.moggr.turnAudio && window.moggr.turnAudio($at, '$outcome')"
+                when {
+                    pageReady && isOwnUrl(web.url) -> web.evaluateJavascript(js, null)
+                    pageReady -> { // e.g. offline: nobody to send it
+                        WakeWordService.turnFile(this, at).delete()
+                        WakeWordService.requestListening(this, true)
+                    }
+                    else -> pendingTurn = js
+                }
+            }
+            intent.action == WakeWordService.ACTION_WAKE -> {
+                wakeAt = intent.getLongExtra(WakeWordService.EXTRA_AT, 0)
+                val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+                Log.i("moggr", "act wake turn=w$wakeAt dt=${SystemClock.elapsedRealtime() - wakeAt}ms locked=$locked pageReady=$pageReady")
+                setAsleep(false)
+                if (!pageReady) pendingWake = true // still loading (e.g. relaunched after process death)
+                else if (isOwnUrl(web.url)) answerWake(web)
                 else WakeWordService.requestListening(this, true) // e.g. mid Spotify login: nothing to answer with
+            }
             isOwnUrl(data) -> web.loadUrl(data!!)
             isOwnUrl(web.url) -> web.evaluateJavascript("location.hash='#/home'", null)
             else -> web.loadUrl(HOME_URL) // e.g. a half-finished Spotify login: Home always gets you out
         }
+    }
+
+    private fun answerWake(view: WebView) {
+        Log.i("moggr", "act js turn=w$wakeAt dt=${SystemClock.elapsedRealtime() - wakeAt}ms")
+        // true: the phone is already recording the question, so the page must not open its own mic
+        view.evaluateJavascript("window.moggr && window.moggr.wake && window.moggr.wake($wakeAt, true)", null)
+        pendingTurn?.let { view.evaluateJavascript(it, null) }
+        pendingTurn = null
     }
 
     // Android 12 (the Moto) still delivers back here; 13+ uses the OnBackInvokedCallback registered in onCreate.
@@ -119,6 +205,15 @@ class HomeActivity : Activity() {
         // Track the main frame's origin on the main thread; the bridge only answers while it's ours.
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             bridge.trusted = isOwnUrl(url)
+            pageReady = false
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            pageReady = true
+            if (!pendingWake) return
+            pendingWake = false
+            if (isOwnUrl(url)) answerWake(view)
+            else { pendingTurn = null; WakeWordService.requestListening(this@HomeActivity, true) } // offline: nothing to answer with
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {

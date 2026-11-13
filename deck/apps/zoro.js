@@ -23,6 +23,7 @@ export function mount(el) {
     h("div", { className: "z-side" }, mark, h("div", { className: "z-name", textContent: "Zoro" }), status),
     h("div", { className: "z-chat" }, list, form)));
 
+  let shownKey;
   return subscribe((s) => {
     const v = s.voice.state;
     mark.classList.toggle("busy", s.busy || v === "thinking");
@@ -30,6 +31,10 @@ export function mount(el) {
     mark.classList.toggle("speaking", v === "speaking");
     status.textContent = { listening: "Listening…", thinking: "Thinking…", speaking: "Speaking — tap to stop" }[v]
       || (s.busy ? "Thinking…" : "Say “Hey Zoro” or tap me");
+    // Rebuild the transcript only when it changed, not on every Spotify poll.
+    const t = s.transcript, key = `${t.length}|${t[0]?.text}|${t.at(-1)?.role}|${t.at(-1)?.text}`;
+    if (key === shownKey) return;
+    shownKey = key;
     list.replaceChildren(...(s.transcript.length
       ? s.transcript.map((m) => h("div", { className: `msg ${m.role}`, textContent: m.text }))
       : [h("div", { className: "z-empty" },

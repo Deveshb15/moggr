@@ -27,6 +27,8 @@ export function relLabel(mins) {
 /** Comparable calendar-day number, so month and year boundaries compare correctly. */
 export const dayKey = (p) => p.year * 10000 + p.month * 100 + p.day;
 export const isNight =(hour) => hour < 6 || hour >= 18;
+/** Wallpaper mood for an hour, like HomeView faces that wake and wind down with the house. */
+export const partOfDay = (hour) => hour < 5 ? "night" : hour < 9 ? "dawn" : hour < 17 ? "day" : hour < 21 ? "dusk" : "night";
 export const hhmm = (d = new Date()) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 const NS = "http://www.w3.org/2000/svg";

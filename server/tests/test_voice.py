@@ -2,6 +2,7 @@ import httpx
 
 import asyncio
 import json
+import logging
 
 from moggr.voice import CHUNK, Sentences, clean_transcript, speakable
 
@@ -30,8 +31,8 @@ def hermes_ok(calls, reply="It's five. Want music?"):
     return handler
 
 
-def turn(client, audio=b"o" * 2000, **params):
-    r = client.post("/api/voice", content=audio, params=params, headers={"Content-Type": "audio/webm"})
+def turn(client, audio=b"o" * 2000, headers=None, **params):
+    r = client.post("/api/voice", content=audio, params=params, headers={"Content-Type": "audio/webm", **(headers or {})})
     return r, [json.loads(line) for line in r.text.splitlines() if line]
 
 
@@ -89,6 +90,73 @@ def test_closing_the_stream_mid_reply_frees_chat_lock(make_client):
         await gen.aclose()  # what Starlette does when the client disconnects
         return c.app.state.chat_lock.locked()
     assert asyncio.run(run()) is False
+    assert c.app.state.early == {}  # the early synthesis of "One." is dropped: nobody will fetch it
+
+
+def test_speech_is_synthesized_as_soon_as_it_is_said(make_client):
+    voice = FakeVoice(heard="tell me a joke")
+    c = make_client(hermes_ok([]), voice=voice)
+    turn(c)
+    assert c.post("/api/speak", json={"text": "It's five."}).content == b"RIFFIt's five."
+    assert c.post("/api/speak", json={"text": "Want music?"}).status_code == 200
+    assert voice.spoken == ["It's five.", "Want music?"]  # each synthesized once, in order
+    assert c.app.state.early == {}
+    assert c.post("/api/speak", json={"text": "Want music?"}).status_code == 200  # not cached any more: synthesized
+    assert voice.spoken[-1] == "Want music?" and len(voice.spoken) == 3
+
+
+def test_early_synthesis_failure_fails_soft(make_client):
+    c = make_client(hermes_ok([]), voice=FakeVoice(heard="tell me a joke", tts_fails=True))
+    turn(c)
+    assert c.post("/api/speak", json={"text": "It's five."}).status_code == 503
+
+
+def test_the_telegram_ack_is_synthesized_once_then_played_from_cache(make_client):
+    voice = FakeVoice(heard="research monitors")
+    c = make_client(hermes_ok([], reply="On it, I'll send it to you on Telegram."), voice=voice)
+    for _ in range(2):
+        _, lines = turn(c)
+        assert {"type": "say", "text": "On it, I'll send it to you on Telegram."} in lines
+        assert c.post("/api/speak", json={"text": "On it, I'll send it to you on Telegram."}).content == \
+            b"RIFFOn it, I'll send it to you on Telegram."
+    assert voice.spoken == ["On it, I'll send it to you on Telegram."]  # the second turn never waited on TTS
+    assert c.post("/api/speak", json={"text": "Done."}).status_code == 200  # another ack: cached after first use
+    c.post("/api/speak", json={"text": "Done."})
+    assert voice.spoken.count("Done.") == 1
+
+
+def test_a_near_miss_ack_and_ordinary_text_synthesize_every_time(make_client):
+    voice = FakeVoice()
+    c = make_client(voice=voice)
+    for _ in range(2):
+        c.post("/api/speak", json={"text": "On it! I'll send it to you on Telegram."})
+        c.post("/api/speak", json={"text": "It's five."})
+    assert len(voice.spoken) == 4
+
+
+def test_a_failed_ack_synthesis_is_not_cached(make_client):
+    voice = FakeVoice(tts_fails=True)
+    c = make_client(voice=voice)
+    assert c.post("/api/speak", json={"text": "Done."}).status_code == 503
+    voice.tts_fails = False
+    assert c.post("/api/speak", json={"text": "Done."}).content == b"RIFFDone."
+
+
+def test_turn_id_ties_the_log_lines_together(make_client, caplog):
+    caplog.set_level(logging.INFO, logger="moggr")
+    c = make_client(hermes_ok([]), voice=FakeVoice(heard="tell me a joke"))
+    turn(c, headers={"X-Moggr-Turn": "w123.0"})
+    c.post("/api/speak", json={"text": "It's five."}, headers={"X-Moggr-Turn": "w123.0"})
+    lines = [r.getMessage() for r in caplog.records if r.name == "moggr"]
+    for part in ("recv=", "stt=", "lane=hermes", "say=1", "done="):
+        assert any("turn=w123.0" in m and part in m for m in lines), part
+    assert any(m.startswith("speak turn=w123.0") and "early=True" in m for m in lines)
+    caplog.clear()
+    turn(c, headers={"X-Moggr-Turn": "bad id <x>"})
+    assert all("turn=badidx" in r.getMessage() for r in caplog.records if r.name == "moggr" and "turn=" in r.getMessage())
+    caplog.clear()
+    turn(c)
+    assert any("turn=- " in r.getMessage() for r in caplog.records if r.name == "moggr")
 
 
 def test_speak_returns_wav_and_fails_soft(make_client):
@@ -137,6 +205,29 @@ def test_cloud_transcription_first_local_fallback(make_client, tmp_path):
     assert turn(build(ok))[1][0] == {"type": "heard", "text": "What's playing?"}
     assert b"gpt-transcribe" in seen["body"] and b"Zoro" in seen["body"]
     assert turn(build(lambda r: httpx.Response(429)))[1][0] == {"type": "heard", "text": "local words"}
+    seen.clear()
+    turn(build(ok), headers={"Content-Type": "audio/wav"})  # a wake turn the phone recorded itself
+    assert b'filename="turn.wav"' in seen["body"] and b"audio/wav" in seen["body"]
+
+
+def test_a_wake_turn_drops_the_wake_phrase_but_other_turns_keep_their_words(make_client):
+    _, lines = turn(make_client(voice=FakeVoice(heard="Hey Zoro, what's the weather?")), headers={"X-Moggr-Turn": "w123.0", "Content-Type": "audio/wav"})
+    assert lines[0] == {"type": "heard", "text": "what's the weather?"}
+    _, lines = turn(make_client(voice=FakeVoice(heard="Zero to one, what a game")), headers={"X-Moggr-Turn": "t5.0"})
+    assert lines[0]["text"] == "Zero to one, what a game"  # a tap turn: nothing stripped
+    _, lines = turn(make_client(voice=FakeVoice(heard="Zero sugar drinks near me")), headers={"X-Moggr-Turn": "w7.0"})
+    assert lines[0]["text"] == "Zero sugar drinks near me"  # a wake turn the deck's mic recorded: no wake phrase in it
+    _, lines = turn(make_client(voice=FakeVoice(heard="Hey Zoro.")), headers={"X-Moggr-Turn": "w9.0", "Content-Type": "audio/wav"})
+    assert lines == [{"type": "end", "no_speech": True}]  # only the wake phrase: nothing asked
+
+
+def test_strip_wake_handles_how_stt_spells_it():
+    from moggr.voice import strip_wake
+    for said in ["Hey Zoro, what time is it?", "hey zorro what time is it?", "Hi, Soro. What time is it?",
+                 "Zoro what time is it?", "  Hey, Zoro! What time is it?"]:
+        assert strip_wake(said).lower().startswith("what time is it"), said
+    assert strip_wake("what time is it") == "what time is it"
+    assert strip_wake("Hey there Zoro") == "Hey there Zoro"  # only a leading wake phrase goes
 
 
 def test_limits_and_auth(make_client):
@@ -168,6 +259,13 @@ def test_sentences_stream_as_soon_as_complete():
     assert listed.feed("Three facts: 1. They have three hearts. 2. Blue blood. ") == ["Three facts: 1. They have three hearts.", "2. Blue blood."]
     opener = Sentences().feed("Octopuses have three hearts, two pump blood through the gills and one does the rest. ")
     assert opener == ["Octopuses have three hearts,", "two pump blood through the gills and one does the rest."]
+    # a long opener with no early comma is cut at a word before 60 chars, so Zoro starts talking sooner
+    long_opener = "The quick brown fox jumps over the lazy dog and then keeps running across the wide open field until dusk."
+    first, *rest = (s := Sentences()).feed(long_opener + " Next one has no split at all even though it is long enough. ")
+    assert len(first) <= 60 and " ".join([first, rest[0]]) == long_opener
+    assert rest[1] == "Next one has no split at all even though it is long enough."  # later sentences stay whole
+    assert Sentences().feed("A sixty-ish character sentence with no comma stays whole. ") == [
+        "A sixty-ish character sentence with no comma stays whole."]
 
 
 def test_whisper_phantom_thank_you_is_dropped():

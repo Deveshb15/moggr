@@ -1,3 +1,4 @@
+import pytest
 from moggr.auth import COOKIE
 
 
@@ -75,6 +76,19 @@ def test_hermes_can_drive_the_deck(make_client):
     (kind, n), = published
     assert kind == "notify" and n["title"] == "Stretch" and n["speak"] is True
     assert n["say"] == ["Stretch.", "Time to stand up."] and len(n["id"]) == 12
+    assert call("deck_battery") == "I don't know the deck's battery yet."
+    assert c.post("/api/battery", json={"level": 0.42, "charging": False, "hours": 9}).json() == {"ok": True}
+    assert call("deck_battery") == "The deck is at 42 percent, about 9 hours left."
+
+
+@pytest.mark.parametrize("body", [{}, {"level": 1.5, "charging": False, "hours": 3}, {"level": 0.5, "charging": "no", "hours": 3},
+                                  {"level": True, "charging": False, "hours": 3}, {"level": 0.5, "charging": False, "hours": 3.5}])
+def test_bad_battery_reports_are_refused(make_client, body):
+    assert make_client().post("/api/battery", json=body).status_code == 400
+
+
+def test_battery_reports_need_a_paired_deck(make_client):
+    assert make_client(paired=False).post("/api/battery", json={"level": 0.5, "charging": True, "hours": 1}).status_code == 401
 
 
 def test_deck_files_are_revalidated_not_cached(make_client):

@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.VibratorManager
+import android.util.Log
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import java.io.ByteArrayOutputStream
@@ -40,7 +41,7 @@ fun visibleApps(all: List<AppEntry>, selfPkg: String): List<AppEntry> =
  * Exposed to the web shell as `window.MoggrAndroid`. JS calls arrive on a binder thread,
  * so the page origin is tracked by HomeActivity on the main thread and read here.
  */
-class Bridge(private val ctx: Context) {
+class Bridge(private val ctx: Context, private val onScreen: (String) -> Unit = {}) {
     @Volatile var trusted = false
     private var appsCache: String? = null
 
@@ -80,7 +81,44 @@ class Bridge(private val ctx: Context) {
     /** The web shell pauses the "Zoro" listener while a voice turn uses the mic. */
     @JavascriptInterface
     fun listen(on: Boolean) {
-        if (trusted) WakeWordService.requestListening(ctx, on)
+        if (!trusted) return
+        WakeWordService.requestListening(ctx, on)
+        onScreen(if (on) "idle" else "turn") // the screen stays on for the whole turn
+    }
+
+    /** A wake turn's recording, as base64 WAV, once: the file is deleted on read. "" if there's none. */
+    @JavascriptInterface
+    fun readTurn(at: String): String {
+        if (!trusted) return ""
+        val f = WakeWordService.turnFile(ctx, at.toLongOrNull() ?: return "") // a number, so never a path
+        return runCatching { f.readBytes().also { f.delete() } }
+            .map { Base64.encodeToString(it, Base64.NO_WRAP) }.getOrDefault("")
+    }
+
+    /** A tap while the phone records a wake turn: stop it, send nothing. */
+    @JavascriptInterface
+    fun cancelTurn() {
+        if (trusted) WakeWordService.requestCancelTurn(ctx)
+    }
+
+    /** The deck's voice timing lines, into the same log as the wake word's (`adb logcat -s moggr`). */
+    @JavascriptInterface
+    fun log(line: String) {
+        if (trusted) Log.i("moggr", "web " + line.take(500))
+    }
+
+    /** Calibration only: the wake word's gate and keyword line, as JSON {"min": 12, "margin": 3, "keywords": "▁HE Y …"}. */
+    @JavascriptInterface
+    fun tune(json: String) {
+        if (!trusted) return
+        val o = runCatching { JSONObject(json) }.getOrNull() ?: return
+        WakeWordService.requestTune(ctx, o.optDouble("min", Double.NaN), o.optDouble("margin", Double.NaN), o.optString("keywords"))
+    }
+
+    /** "sleep" blacks the screen and lets it time out; "awake" (a notice, a voice turn) brings it back. */
+    @JavascriptInterface
+    fun screen(mode: String) {
+        if (trusted && (mode == "sleep" || mode == "awake")) onScreen(mode)
     }
 
     fun invalidateApps() { appsCache = null }

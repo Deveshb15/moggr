@@ -97,7 +97,7 @@ def test_notifications_are_replayed_to_a_deck_that_reconnects():
         hub.publish("notify", id="a", title="Stretch")
         hub.publish("transcript.delta", delta="x")  # chat events are live-only
         s = hub.stream()
-        assert await anext(s) == ": connected\n\n"
+        assert await anext(s) == ": connected\nretry: 15000\n\n"
         replay = json.loads((await anext(s))[6:])
         hub.publish("notify", id="b", title="Water")
         live = json.loads((await anext(s))[6:])

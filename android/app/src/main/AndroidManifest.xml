@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- lets the wake word bring moggr to the front over another app -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- lets "Hey Zoro" light the screen when it's off -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- lets the offline page hear the network come back instead of waiting out its retry -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Android 11+ package visibility: lets the Apps screen list and launch installed apps -->
     <queries>

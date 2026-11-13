@@ -8,9 +8,9 @@ import * as weather from "./apps/weather.js";
 import * as world from "./apps/world.js";
 import * as zoro from "./apps/zoro.js";
 import { h, html, icons } from "./lib/icons.js";
-import { backTarget, routeFromHash } from "./lib/route.js";
-import { hhmm } from "./lib/time.js";
-import { dismissNotice, native, start, subscribe, voice } from "./store.js";
+import { backAction, routeFromHash } from "./lib/route.js";
+import { hhmm, partOfDay } from "./lib/time.js";
+import { dismissNotice, native, setAsleep, start, subscribe, voice } from "./store.js";
 
 const APPS = { home, music, clock, zoro, weather, world, focus, apps, launcher };
 const view = document.getElementById("view");
@@ -32,7 +32,12 @@ function render() {
 
 // Called by the Android launcher for the hardware/gesture back.
 // Called by the Android launcher: hardware back, and the "Zoro" wake word.
-window.moggr = { back: () => { const t = backTarget(route); if (t) go(t); }, wake: () => voice.talk() };
+window.moggr = {
+  back: () => { const t = backAction(route, APPS[route].back?.()); if (t) go(t); },
+  // nativeCapture: the phone is already recording the question (an older launcher leaves it out: web mic)
+  wake: (wakeAt, nativeCapture) => { setAsleep(false); voice.talk({ wakeAt, nativeCapture: !!nativeCapture }); },
+  turnAudio: (at, outcome) => voice.turnAudio(at, outcome),
+};
 
 // ---------- dock ----------
 const dockTime = h("div", { className: "dock-time" });
@@ -50,9 +55,13 @@ const pillOrb = zoro.orb("xs");
 const pillText = h("span", { className: "pill-text" });
 const pill = h("a", { className: "voice-pill", href: "#/zoro", hidden: true }, pillOrb, pillText);
 let pillTimer, pillKey = "", pillDismissed = false;
+const sleepBtn = h("button", { className: "dock-btn", ariaLabel: "Sleep", onclick: () => setAsleep(true) }, html(icons.moon));
 const dock = h("nav", { className: "dock" },
   dockTime, nowBtn, zoroBtn, dockBtn("launcher", "All apps", html(icons.apps)), pins,
-  h("div", { className: "dock-spacer" }), dockBtn("home", "Home", html(icons.house)));
+  h("div", { className: "dock-spacer" }), sleepBtn, dockBtn("home", "Home", html(icons.house)));
+// Black, so nothing lit is left while the phone counts down to screen-off. A tap wakes it and does nothing else.
+const sleepCover = h("button", { className: "sleep-cover", ariaLabel: "Wake", hidden: true, onclick: () => setAsleep(false) });
+subscribe((s) => (sleepCover.hidden = !s.asleep));
 
 function renderPins() {
   pins.replaceChildren(...(native ? apps.getPins() : []).map((p) =>
@@ -137,17 +146,14 @@ let swipe = null;
 view.addEventListener("touchstart", (e) => { const t = e.touches[0]; swipe = t.clientX - view.getBoundingClientRect().left < 28 ? t.clientX : null; }, { passive: true });
 view.addEventListener("touchend", (e) => { if (swipe != null && e.changedTouches[0].clientX - swipe > 80) go("home"); swipe = null; });
 
-async function wakeLock() { try { if (!document.hidden) await navigator.wakeLock?.request("screen"); } catch {} }
-document.addEventListener("visibilitychange", wakeLock);
-
 document.body.prepend(dock);
-document.body.append(pill, notice);
+document.body.append(pill, notice, sleepCover);
 window.addEventListener("hashchange", render);
 window.addEventListener("moggr:pins", renderPins);
-const tick = () => (dockTime.textContent = hhmm());
-tick(); setInterval(tick, 1000);
+// The dock shows minutes, so wake once a minute, on the minute.
+const tick = () => { dockTime.textContent = hhmm(); document.body.dataset.tod = partOfDay(new Date().getHours()); setTimeout(tick, 60_000 - (Date.now() % 60_000)); };
+tick();
 renderPins();
 start();
 render();
-wakeLock();
 navigator.serviceWorker?.register("/sw.js");

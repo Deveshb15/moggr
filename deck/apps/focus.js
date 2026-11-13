@@ -92,17 +92,31 @@ export function mount(el) {
   };
   reset.onclick = () => pick(timer.preset);
 
+  let shown; // the play/pause icon on screen, swapped only when it changes
   function render() {
     const ms = remaining(timer);
     const s = Math.ceil(ms / 1000);
     time.textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
     label.textContent = timer.endsAt ? PRESETS[timer.preset].label : !ms ? "Done" : ms === timer.total ? "Ready" : "Paused";
     prog.setAttribute("stroke-dashoffset", String(C * (1 - ms / timer.total)));
-    toggle.replaceChildren(html(timer.endsAt ? icons.pause : icons.play));
+    if (shown !== !!timer.endsAt) { shown = !!timer.endsAt; toggle.replaceChildren(html(shown ? icons.pause : icons.play)); }
     [...chips.children].forEach((c, i) => c.classList.toggle("on", i === timer.preset));
   }
-  render();
-  const t = setInterval(render, 250);
-  window.addEventListener("moggr:focus", render);
-  return () => { clearInterval(t); window.removeEventListener("moggr:focus", render); };
+  // Tick only while running; paused or ready, nothing moves. Hidden, it stops too (the chime has its own timer)
+  // and catches up when you come back.
+  let t;
+  const loop = () => {
+    clearTimeout(t);
+    if (document.hidden) return;
+    render();
+    if (timer.endsAt != null) t = setTimeout(loop, 250);
+  };
+  loop();
+  window.addEventListener("moggr:focus", loop);
+  document.addEventListener("visibilitychange", loop);
+  return () => {
+    clearTimeout(t);
+    window.removeEventListener("moggr:focus", loop);
+    document.removeEventListener("visibilitychange", loop);
+  };
 }

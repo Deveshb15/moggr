@@ -3,5 +3,6 @@ local.properties
 build/
 app/build/
 app/libs/*.aar
+app/libs/.kws-fp32
 app/src/main/assets/kws/*.onnx
 app/src/main/assets/kws/tokens.txt

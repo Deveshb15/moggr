@@ -39,6 +39,6 @@ export function mount(el) {
     skin?.info(info);
   });
   show();
-  const t = setInterval(() => skin.set(new Date()), 1000);
+  const t = setInterval(() => document.hidden || skin.set(new Date()), 1000); // nothing to draw while hidden (another app, screen off)
   return () => { off(); clearInterval(t); };
 }

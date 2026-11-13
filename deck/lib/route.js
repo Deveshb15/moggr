@@ -10,3 +10,6 @@ export function routeFromHash(hash) {
 export function backTarget(route) {
   return route === "home" ? null : "home";
 }
+
+/** Android back with the app asked first (e.g. Music closes an open panel): where to go, or null to stay. */
+export const backAction = (route, appHandled) => (appHandled ? null : backTarget(route));

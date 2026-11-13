@@ -5,10 +5,15 @@ from collections import deque
 
 
 class Hub:
-    def __init__(self, keepalive: float = 15):
+    def __init__(self, keepalive: float = 45):  # each ping wakes the phone's radio; 45 s stays under proxy idle cuts
         self._subs: set[asyncio.Queue] = set()
         self._keepalive = keepalive
         self.notices: deque = deque(maxlen=20)  # replayed to a deck that (re)connects, so nothing is missed
+        self.battery: dict | None = None  # the deck's latest battery report: {level, charging, hours, at}
+
+    @property
+    def listening(self) -> bool:
+        return bool(self._subs)
 
     def publish(self, type: str, **data) -> None:
         event = {"type": type, **data}
@@ -24,7 +29,7 @@ class Hub:
         q: asyncio.Queue = asyncio.Queue(maxsize=200)
         self._subs.add(q)
         try:
-            yield ": connected\n\n"
+            yield ": connected\nretry: 15000\n\n"  # a dropped deck retries every 15 s, not the 3 s default
             for event in list(self.notices):
                 yield f"data: {json.dumps({**event, 'replay': True})}\n\n"
             while True:

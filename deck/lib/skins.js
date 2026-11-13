@@ -50,6 +50,9 @@ function dial() {
 }
 
 // C4 · Tiles: hours and minutes on two solid tiles, like a bedside flip clock.
+/** Writes text only when it changed: rewriting the same text still relayouts and repaints it. */
+export const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
 export function tiles() {
   const h = div("tile-num"), m = div("tile-num"), line = div("tiles-date mono");
   const el = div("skin-tiles");
@@ -60,9 +63,9 @@ export function tiles() {
     el,
     set(d) {
       const p = zoneParts(LOCAL_TZ, d);
-      h.textContent = p2(p.hour);
-      m.textContent = p2(p.minute);
-      line.textContent = `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} · ${p2(p.hour)}:${p2(p.minute)}:${p2(p.second)}`;
+      put(h, p2(p.hour));
+      put(m, p2(p.minute));
+      if (line.isConnected) line.textContent = `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} · ${p2(p.hour)}:${p2(p.minute)}:${p2(p.second)}`;
     },
     info: () => {},
   };

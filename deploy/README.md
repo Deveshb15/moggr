@@ -29,3 +29,101 @@ Cloudflare: A `hermes` → `<droplet-ip>`, DNS only (grey cloud). Caddy issues t
 - `notify_deck(title, body, speak)` (moggr MCP) shows a banner on the deck and Zoro reads it aloud (not 23:00-08:00). The last 20 are replayed to a deck that reconnects (shown if <15 min old and not dismissed).
 - Reminders: SOUL.md tells Zoro to create a `cronjob` with `deliver: local` whose prompt calls `notify_deck`. Verified: "remind me in 1 minute to stretch" fired and called notify_deck. Hermes's scheduler ticks every 60 s, so reminders can land up to ~1 min late.
 - `delegation` is enabled for the API server: heavy asks go to a Sonnet sub-agent (~30 s); SOUL.md has Zoro say "On it" first.
+
+## Music app overhaul (2026-11-12, plan `docs/plans/2026-11-12-001-*`)
+
+- After deploying this, reconnect Spotify once from the deck (Music → the heart shows "Reconnect Spotify", or open `/spotify/login`). Likes need the new `user-library-read` and `user-library-modify` scopes. Tokens from before keep the old scopes, and until you reconnect the heart says so.
+- A Spotify 429 now blocks every Spotify call from moggr (deck polls, voice, MCP, duck) until its `Retry-After` passes. The server answers `kind: rate_limited` itself during that window. A long `QUOTA_EXCEEDED` is waited out with no extra calls to Spotify.
+- Play goes to the active device, then the device last seen playing, then `SPOTIFY_DEVICE`, then any Mac. Previously the Mac came first.
+
+## Zoro's own browser (2026-11-11, plan `docs/plans/2026-11-11-003-*`)
+- Installed as root: the Bot Desktop packages (TigerVNC + Xfce, the list `hermes computer-use screen status` prints) and `google-chrome-stable` from Google's apt repo (`/etc/apt/keyrings/google-chrome.gpg`). This reverses the installer's `--skip-computer-use`.
+- Config: `browser`, `bot_desktop`, `webapp`, `hooks` in `hermes/config.yaml.example`. One persistent profile, `~/.hermes/bot-desktop/browser-profile`, shared by Zoro and the takeover view. The browser is on Telegram (and the webapp) only; the desk API toolset is unchanged.
+- Zoro's rules: `hermes/SOUL-browser.md`, appended to `~/.hermes/SOUL.md` (backup `SOUL.md.bak-browser`).
+- Approval gate: `hermes/hooks/approve_outward.py`, installed root-owned at `/usr/local/lib/moggr/approve_outward.py` and allowlisted in `~/.hermes/shell-hooks-allowlist.json` (without that entry the gateway silently skips it: check `hermes hooks list`). Clicks and typing on google.com, x.com, twitter.com and reddit.com ask on Telegram (reply yes/no). Add a site to `SIGNED_IN` after logging in to it. Desktop clicks (`computer_use`) already ask by default.
+- Tests: `python3 -m unittest discover -s deploy/hermes/hooks`.
+
+### Live view (from the Mac)
+1. `ssh -L 9120:127.0.0.1:9120 root@<droplet-ip>`, then in that shell: `su - hermes -c "hermes webapp --no-open"`. It prints a one-use link; open it on the Mac.
+2. Bots → this bot → Screen. "Take control" to type yourself; "Hand back" when done. Zoro's browser actions are refused while you hold control.
+3. When finished: `su - hermes -c "hermes webapp --sign-out"`.
+Port 9120 is bound to 127.0.0.1 and ufw allows only 22/80/443, so the live view is never public.
+
+### One-time login (and any later re-login)
+1. Open the live view and take control.
+2. Open the desktop's terminal. Close any Chrome on the profile: `pkill -f bot-desktop/browser-profile`.
+3. Start Chrome without the automation (debug) flag, so Google allows the sign-in:
+   `google-chrome-stable --user-data-dir=$HOME/.hermes/bot-desktop/browser-profile --no-first-run`
+4. Sign in to the alt Google account. If Google offers a passkey, choose "Try another way", then password plus the prompt on your phone. Approve the security alert.
+5. In the same window: X, Reddit and any other site, using "Continue with Google" where offered.
+6. Close that Chrome window, then hand control back. From then on Zoro opens the same profile, already signed in.
+7. Passwords and authenticator (TOTP) secrets for re-logins go in the vault, never into Telegram: the masked "save login" card in the webapp chat, or `su - hermes -c "hermes vault add"`. `hermes vault list` shows metadata only.
+Expect Google to restrict some account settings for about 7 days after a new-device sign-in.
+
+### Verified (2026-11-11)
+- Google login from the droplet's blr1 IP in real Chrome started without the debug flag: email, then password, no 2FA prompt and no "browser may not be secure" block. Chrome sync and Google's recovery/address prompts were declined.
+- Zoro (`hermes chat -t browser,terminal`) then read the alt Gmail inbox through its own Chrome, which it launched with the debug flag on the same profile: still signed in.
+- Gate: Zoro was asked to click Compose with nobody present to approve. It was blocked, and Zoro reported the block without trying to get around it.
+- Reddit: `/login` from the droplet IP shows a "Prove your humanity" reCAPTCHA. A human solves it in the live view.
+- Operator helper `/usr/local/bin/zdesk "<cmd>"` runs a command as `hermes` on the Bot Desktop display (`xdotool`, `import` for screenshots).
+
+## Jarvis upgrade (2026-11-13, plan `docs/plans/2026-11-13-001-*`)
+
+### Research to Telegram
+- `SOUL.md` on the droplet: the old "heavy work → delegate_task" sentence is replaced by `hermes/SOUL-research.md`, with `TELEGRAM_OWNER` filled in from `hermes send --list telegram`. Backups: `~/.hermes/SOUL.md.bak-jarvis`, `~/.hermes/config.yaml.bak-jarvis`.
+- The desk can't run work in the background (the API server has no async delivery, so `delegate_task` and cron `action=run` both run inline), so research is a cron one-shot: `schedule "in 1m"` (a bare `"1m"` repeats every minute), `deliver telegram:<owner>`, `enabled_toolsets [web, delegation, memory]`.
+- `platform_toolsets.cron: [web, delegation, memory, todo]`: jobs without their own list get no browser or terminal. Cron adds the moggr MCP server by default. A per-job list can still widen this; only `agent.disabled_toolsets` caps it.
+- `MOGGR_HERMES_HOME=/home/hermes/.hermes` in moggr's `.env` turns on the watcher (`server/moggr/jobs.py`). It reads `cron/jobs.json` every 30 s, and when a `research:` job's run is recorded with `last_status ok`, no delivery error and not unverified, the deck shows and says "Research ready". Hermes writes `last_run_at` and `last_status` together when a run finishes (`cron/jobs.py` `_record_run_outcome`).
+- Verified: a desk request ("research budget mechanical keyboards in India") was scheduled with the narrow toolset. The deck said "On it, I'll send it to you on Telegram." The run took about 45 s, and the report arrived with no delivery error.
+
+### Acknowledgements
+- `ACKS` in `server/moggr/app.py` are synthesized once at startup (with `MOGGR_VOICE_WARM=1`) and played from memory. Keep them identical to the phrases in `SOUL-research.md`.
+
+### Pages (`publish_page`)
+- Cloudflare Pages project `zoro-pages` → `https://zoro-pages.pages.dev/<random slug>/`. `*.pages.dev` is on the Public Suffix List, so the deck's cookie is never sent there. Don't serve pages from any `*.<your domain>` host: the deck cookie is `SameSite=Lax` and moggr has no Origin check.
+- Node 22 lives in `/opt/node`, linked into `/usr/local/bin`. wrangler runs through `npx --yes wrangler@4`. Every publish deploys all of `$MOGGR_DATA/pages`.
+- moggr `.env`: `CLOUDFLARE_API_TOKEN` (Account → Cloudflare Pages → Edit only, which sees 0 zones), `CLOUDFLARE_ACCOUNT_ID`, `MOGGR_PAGES_PROJECT`, `MOGGR_PAGES_URL`, `MOGGR_TELEGRAM_TO`, `MOGGR_HERMES_BIN`.
+- A deleted page folder disappears from the live site on the next deploy, but Cloudflare keeps each deployment's own URL. Delete old deployments (`wrangler pages deployment delete`) to really remove one.
+
+### Accounts
+| Account | Purpose | Scope | Where it lives | Revoke |
+|---|---|---|---|---|
+| Alt Google | Sign-in for every site ("Continue with Google") | Zoro's own identity | Bot Desktop Chrome profile | Google account → Security → sign out devices |
+| Hermes vault | Any site that needs a password | Model never sees passwords | `~/.hermes` (encrypted) | `hermes vault remove` |
+| Telegram bot | Reports, approvals | Owner allowlist | `~/.hermes/.env` | BotFather `/revoke` |
+| Cloudflare token | `publish_page` | Pages: Edit, one account, no DNS | moggr `.env` | dash.cloudflare.com → My Profile → API Tokens |
+| GitHub machine account | Not created yet (plan U10) | Fine-grained token, chosen repos, 90 days | Hermes `.env` (Telegram terminal only) | github.com → Settings → Developer settings |
+Never give Zoro: your personal Google login or mail-send access, your personal GitHub token or SSH keys, the DigitalOcean token, the Cloudflare global key, or any payment method.
+
+### Wake word
+- The app now ships the fp32 encoder and joiner (`fetch-wake-word.sh`; `app/libs/.kws-fp32` marks the switch), with keywords `▁HE Y ▁ Z OR O :1.5 #0.20` (was `:4.0 #0.02`). The decoder stream is recreated each time the energy gate closes, so separate sounds can't join into one false "Hey Zoro".
+- Tune without a rebuild: `localStorage["moggr.voiceTune"] = '{"gate":{"keywords":"▁HE Y ▁ Z OR O :1.5 #0.25 @HEY_ZORO"}}'` and reload. Lines whose tokens aren't in the model are rejected (`kws keywords rejected`). The startup line `kws model=fp32 keywords=…` shows what's active.
+- Wake turns are recorded by the phone itself, from 1.2 s before the hit to the end of the question (`kws capture … outcome=`). The deck reads the WAV over the bridge, and the server strips the leading "Hey Zoro". The deck falls back to the web mic if it can't read the clip.
+- **Measuring (U2):**
+  - False wakes per listening hour: from `adb logcat -s moggr`, count the `kws hit` lines followed by `outcome=none` or an unrelated transcript, over 24 h of normal use plus 1 h of TV or music. Divide by awake listening hours (`kws stats` lines, one a minute).
+  - Miss rate: 30 calls each at 1 m and 3 m, in a quiet room and with music at 50%.
+  - Targets: under 0.5 false wakes per hour, at least 90% hits. Record the results below. If false wakes stay above target, do U9 (the wake-phrase check on the transcript).
+
+| Date | Build | False wakes/h | Hits 1 m | Hits 3 m | Notes |
+|---|---|---|---|---|---|
+
+## Battery (2026-11-13)
+Measured unplugged, screen on at the usual dim auto-brightness, 4 min per run (`current_now` sampled every 5 s):
+
+| | Battery draw | Frames/s | CPU (moggr + renderer + SurfaceFlinger) |
+|---|---|---|---|
+| Before | 528–551 mA | 120 | 185–199% |
+| After | 268–284 mA | 0–1 | 3.5% |
+
+All rows were measured on Home: `am start -a VIEW -d https://moggr.example.com/#/music` does not resolve (HomeActivity has no VIEW filter), so the "Music" runs stayed on Home.
+Breakdown after the fix (Home, 1 min each): about 12 mA for the wake word (284 → 272 with it paused). The backlight at the usual auto level (64/255) adds about 75 mA: 209 mA at minimum, 583 mA at maximum.
+
+- Cause: the dock orb's endless `breathe`/`swirl` animation (on every screen) and a 1 s progress-bar transition restarted every second kept the WebView redrawing at the panel's 120 Hz.
+- Fix: the orb is still when idle and animates only while Zoro listens, thinks or speaks. The bar steps once a second with no transition. `HomeActivity` asks for 60 Hz.
+- Phone settings: airplane mode with Wi-Fi kept on (`settings put global airplane_mode_radios cell,bluetooth,nfc,wimax`, then `cmd connectivity airplane-mode enable`). There's no SIM, so the modem was searching for a network nonstop.
+- Check after any deck change: `adb shell dumpsys gfxinfo dev.moggr.launcher | grep "Total frames rendered"`, twice 10 s apart, should rise by about 10 or less on an idle screen. Anything that animates forever puts the drain back.
+- Round two (2026-11-14):
+  - Spotify is now pushed. While a deck is on `/events` and has asked for Spotify in the last 75 s, moggr checks Spotify every 2 s and publishes a `spotify` event only when something changes (`spotify.changed`). The deck then polls only every 30 s as a safety net, down from 30 polls a minute to 2.
+  - Play Movies and Moto Game Mode are disabled (`pm disable-user --user 0`; undo with `pm enable`).
+  - Measured 297 mA at 17% (284 mA at 25–30% before). The expected 4–10 mA saving is within noise: at low charge the voltage is lower, so the same power reads as more current.
+- Battery readout: Home's date line shows `64% · ~14 h` (`· charging` while plugged in), bold under 20%. A spoken notice comes at 20% and 10%, once per discharge. The deck posts `/api/battery` on each change; "how's the battery?" is answered by the fast lane, and Hermes has `deck_battery`. The hours estimate uses `DECK_MA = 280` in `deck/store.js`; change it if the measured draw changes.

@@ -3,9 +3,11 @@ import asyncio
 import time
 import uuid
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from mcp.server.mcpserver import MCPServer
 
+from . import notes as notebook
 from .events import Hub
 from .pages import PageError, Pages
 from .reports import search
@@ -24,7 +26,7 @@ def notify(hub: Hub, title: str, body: str = "", speak: bool = True) -> None:
 
 
 def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = None,
-          reports: Path | None = None) -> MCPServer:
+          reports: Path | None = None, notes: Path | None = None, meetings: dict | None = None) -> MCPServer:
     mcp = MCPServer("moggr", instructions=(
         "Controls the user's desk: the phone deck on their desk (a small landscape screen with apps) and "
         "Spotify playback on their Mac. Use deck_open / deck_focus for anything shown on the deck."))
@@ -67,7 +69,7 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def desk_weather() -> dict:
-        """Current weather, today's high/low and the next hours for Bangalore (home) and Mumbai."""
+        """Current weather, today's high/low, the next hours and air quality (US AQI) for Bangalore (home) and Mumbai."""
         return await weather.get()
 
     @mcp.tool()
@@ -122,5 +124,35 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
         if reports is None:
             return {"error": "report search isn't set up"}
         return await asyncio.to_thread(search, reports, query)
+
+    @mcp.tool()
+    async def todays_meetings() -> dict:
+        """Devesh's meetings for the next 12 hours (title, or "Busy" when only free/busy is shared; start in IST).
+        connected=false means Google Calendar isn't connected yet: say so instead of guessing."""
+        if meetings is None or "upcoming" not in meetings:
+            return {"connected": False, "meetings": []}
+        ist = ZoneInfo("Asia/Kolkata")
+        return {"connected": True, "meetings": [{"title": e["title"], "start": e["start"].astimezone(ist).strftime("%a %-I:%M %p")}
+                                                for e in meetings["upcoming"]]}
+
+    @mcp.tool()
+    async def save_note(text: str) -> str:
+        """Save a note when Devesh says "note that ...", "make a note ..." or "jot down ...". text: the note itself
+        in his words, without the "note that". Then confirm in a few words."""
+        if notes is None:
+            return "error: notes aren't set up"
+        try:
+            note = await asyncio.to_thread(notebook.save, notes, text)
+        except ValueError:
+            return "error: the note is empty"
+        return f"saved ({note['at']})"
+
+    @mcp.tool()
+    async def search_notes(query: str = "") -> dict:
+        """Find Devesh's saved notes. query: key words ("passport", "gift ideas"); empty gives the newest notes.
+        Each note has its time and text. If nothing matches, say you have no note about that."""
+        if notes is None:
+            return {"error": "notes aren't set up"}
+        return {"notes": await asyncio.to_thread(notebook.search, notes, query)}
 
     return mcp

@@ -1,5 +1,6 @@
 """moggr-server: serves the deck, enforces device auth, relays chat to Hermes, hosts MCP tools."""
 import asyncio
+import base64
 import hmac
 import json
 import logging
@@ -17,10 +18,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import hermes, intents, jobs, mcp_tools
+from . import calendar, hermes, intents, jobs, mcp_tools, songid
 from .auth import COOKIE, Auth
 from .events import Hub
-from .pages import Pages
+from .pages import Pages, run_cmd
 from .spotify import TRACK, Spotify, SpotifyError, changed
 from .voice import CHUNK, Sentences, Voice, strip_wake, transcribe_cloud
 from .weather import Weather
@@ -60,7 +61,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                       {k: env[k] for k in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID") if env.get(k)},
                       env.get("MOGGR_TELEGRAM_TO", ""), env.get("MOGGR_HERMES_BIN", "hermes"))
     reports = Path(env["MOGGR_HERMES_HOME"]) / "cron" / "output" if env.get("MOGGR_HERMES_HOME") else None
-    mcp_app = mcp_tools.build(spotify, weather, hub, pages, reports).streamable_http_app(streamable_http_path="/", stateless_http=True,
+    meetings: dict = {}  # the calendar watcher's latest read, for the todays_meetings tool
+    mcp_app = mcp_tools.build(spotify, weather, hub, pages, reports, data / "notes.jsonl", meetings).streamable_http_app(streamable_http_path="/", stateless_http=True,
                                                            json_response=True)
     voice = voice or Voice(Path(env.get("MOGGR_MODELS", "models")), env.get("MOGGR_STT_MODEL", "small.en"))
     chat_lock = asyncio.Lock()
@@ -99,6 +101,9 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         background(spotify_push())
         if env.get("MOGGR_HERMES_HOME"):  # research reports: a deck notice once Hermes has delivered to Telegram
             background(jobs.watch(Path(env["MOGGR_HERMES_HOME"]) / "cron" / "jobs.json", research_notice))
+            # meeting reminders: does nothing until Google is connected in Hermes (google_token.json)
+            cals = [c.strip() for c in env.get("MOGGR_CALENDARS", "primary").split(",") if c.strip()]
+            background(calendar.watch(Path(env["MOGGR_HERMES_HOME"]), cals, hub.publish, meeting_soon, state=meetings))
         async with mcp_app.router.lifespan_context(mcp_app):  # mounted sub-apps don't run their own lifespan
             yield
         for task in list(tasks):
@@ -111,8 +116,16 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         else:
             mcp_tools.notify(hub, "Research failed", f"{topic}. Details are on Telegram.")
 
-    async def converse(text: str):
-        """One Hermes turn (caller holds chat_lock): streams deltas to the deck and yields them. Raises HermesError."""
+    def meeting_soon(event: dict):
+        at = event["start"].astimezone(ZoneInfo("Asia/Kolkata")).strftime("%-I:%M %p")
+        mcp_tools.notify(hub, "Meeting in 5 minutes", f"{event['title']} at {at}.")
+        if env.get("MOGGR_TELEGRAM_TO"):
+            background(run_cmd([env.get("MOGGR_HERMES_BIN", "hermes"), "send", "--to", env["MOGGR_TELEGRAM_TO"],
+                                f"Meeting in 5 minutes: {event['title']} at {at}"], {}, 30))
+
+    async def converse(text: str, image: str | None = None):
+        """One Hermes turn (caller holds chat_lock): streams deltas to the deck and yields them. Raises HermesError.
+        image: a data URL sent along with the text (the camera's "what's this")."""
         hub.publish("transcript.user", text=text)
         reply = ""
         try:
@@ -120,7 +133,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             stamp = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%a %d %b %Y, %-I:%M %p IST")
             async for delta in hermes.stream_reply(http, env.get("HERMES_URL", "http://127.0.0.1:8642"),
                                                    env["HERMES_KEY"], f"[Desk time: {stamp}] {text}",
-                                                   session.current()):
+                                                   session.current(), image):
                 reply += delta
                 hub.publish("transcript.delta", delta=delta)
                 yield delta
@@ -189,8 +202,28 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         early[text] = (now, task)
         return task
 
-    async def voice_events(audio: bytes, follow_up: bool, turn: str = "-", ctype: str = "audio/webm"):
+    async def name_song(audio: bytes, ctype: str) -> str:
+        """The deck's ~10 s recording after "what's this song?": name it and play it."""
+        try:
+            song = await songid.identify(http, audio, ctype, env.get("AUDD_API_TOKEN", ""))
+        except songid.SongIdError as e:
+            log.warning("song id failed: %s", e)
+            return "I couldn't check that song right now."
+        if not song or not song["title"]:
+            return "I couldn't tell what song that is."
+        name = f"{song['title']} by {song['artist']}" if song["artist"] else song["title"]
+        if not song["uri"]:  # not on Spotify here: a search would play some other track or playlist
+            return f"That's {name}."
+        try:
+            await spotify.play(song["uri"])
+        except SpotifyError:
+            return f"That's {name}."
+        return f"That's {name}. Playing it."
+
+    async def voice_events(audio: bytes, follow_up: bool, turn: str = "-", ctype: str = "audio/webm",
+                           mode: str = ""):
         """NDJSON events for one voice turn: heard -> say* -> done, or end / error.
+        An image body is the camera's "what's this" (no speech to hear); mode "song" is a recording to name.
         If the deck disconnects (you interrupted), the generator is closed: Hermes's stream and the lock are released."""
         line = lambda **d: json.dumps(d) + "\n"
         t0, last, said = time.perf_counter(), None, []
@@ -206,10 +239,21 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         if len(audio) < 1000:  # an empty or cut-off recording: treat as silence
             yield line(type="end", no_speech=True)
             return
+        image = f"data:{ctype};base64,{base64.b64encode(audio).decode()}" if ctype.startswith("image/") else None
         try:
             async with chat_lock:
+                if mode == "song":
+                    hub.publish("transcript.user", text="(what's this song?)")
+                    reply = await name_song(audio, ctype)
+                    hub.publish("transcript.done", text=reply)
+                    split = Sentences()
+                    for piece in split.feed(reply + " ") + split.flush():
+                        yield say(piece)
+                    yield line(type="done", reply=reply, end=True)
+                    return
                 try:
-                    text = await hear(audio, turn, ctype)
+                    text = "What is this I'm showing you? Answer in one or two short spoken sentences." if image \
+                        else await hear(audio, turn, ctype)
                     if ctype.startswith("audio/wav"):  # the phone's own wake-turn recording starts with "Hey Zoro"
                         text = strip_wake(text)
                 except Exception:
@@ -220,18 +264,19 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                     log.info("voice turn=%s no speech", turn)
                     yield line(type="end", no_speech=True)
                     return
-                yield line(type="heard", text=text)
-                if (res := await fast_lane(text, follow_up)) is not None:
+                yield line(type="heard", text="What's this?" if image else text)
+                if not image and (res := await fast_lane(text, follow_up)) is not None:
                     log.info("voice turn=%s lane=fast at=%dms", turn, ms())
                     split = Sentences()
                     for piece in split.feed(res.get("say", "") + " ") + split.flush():
                         yield say(piece)
-                    yield line(type="done", reply=res.get("say", ""), earcon=bool(res.get("earcon")), end=res["end"])
+                    yield line(type="done", reply=res.get("say", ""), earcon=bool(res.get("earcon")), end=res["end"],
+                               **({"action": res["action"]} if res.get("action") else {}))
                     log.info("voice turn=%s done=%dms", turn, ms())
                     return
                 split, reply = Sentences(), ""
                 try:
-                    async for delta in converse(text):
+                    async for delta in converse(text, image):
                         if not reply:
                             log.info("voice turn=%s lane=hermes first_text=%dms", turn, ms())
                         reply += delta
@@ -331,7 +376,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         if chat_lock.locked():
             return JSONResponse({"error": "busy"}, 409)
         ctype = request.headers.get("content-type", "audio/webm")
-        return StreamingResponse(voice_events(audio, follow_up, turn, ctype), media_type="application/x-ndjson",
+        mode = request.headers.get("x-moggr-mode", "")
+        return StreamingResponse(voice_events(audio, follow_up, turn, ctype, mode), media_type="application/x-ndjson",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @app.post("/api/speak")

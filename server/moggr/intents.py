@@ -39,6 +39,14 @@ _END = (r"((ok|okay|oh|um|uh|no|nah|nope) )*("
         r"|(that'?s|that is|that'?ll be) (all|it|enough|fine)|not now|(maybe )?later"
         r"|thanks|thank you|thanks a lot|bye|bye bye|goodbye|good night|see you( later)?|go away|leave it|leave me alone"
         r")( (for now|right now|now|at the moment|thanks|thank you|zoro|bye))*")
+# "What's this song?": named from Spotify if the desk is playing, else from a 10 s recording (deck action "song").
+_SONG = (r"(what'?s|what is|which|what) (this|that|the) song( is (this|that|playing))?( playing)?|what song is (this|that|playing)"
+         r"|(name|identify|recogni[sz]e) (this|that|the) song|what'?s playing( right now| now)?|what am i (listening|hearing) to"
+         r"|who (sings|sang) (this|that)( song)?")
+# "Zoro, what's this?": a front-camera snapshot goes to Hermes (deck action "look").
+_LOOK = (r"((what'?s|what is) this( thing| object| here)?|look at this|(look|see) what i'?m holding|what am i holding"
+         r"|what do you see|identify this|tell me what (this|it) is|(see|look at) this and tell me what (this|it) is"
+         r"|(do you )?see this)( zoro)?")
 _MIN = r"(\d{1,3}|" + "|".join(sorted(WORDS, key=len, reverse=True)) + r")"
 
 
@@ -60,8 +68,12 @@ def normalize(text: str) -> str:
 
 def match(text: str) -> tuple | None:
     """Return (kind, arg) for a clear command, else None. Kinds: end, pause, resume, next, previous,
-    volume, louder, quieter, play, open, focus, weather, time, battery."""
+    volume, louder, quieter, play, open, focus, weather, time, battery, song, look."""
     t = normalize(text)
+    if re.fullmatch(_SONG, t):
+        return ("song", None)
+    if re.fullmatch(_LOOK, t):  # before the compound check: "see this and tell me what it is" is one ask
+        return ("look", None)
     if not t or re.search(r"\b(and|then|also|after that|but)\b", t):
         return None  # compound or chatty: let Hermes handle it
     if re.fullmatch(_END, t):
@@ -160,7 +172,19 @@ async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, batt
             if not city:
                 return {"say": "I can't reach the weather right now.", "end": False}
             return {"say": f"It's {city['temp']} degrees and {city['label'].lower()} in {arg}. "
-                           f"High of {city['hi']}, low of {city['lo']}.", "end": False}
+                           f"High of {city['hi']}, low of {city['lo']}."
+                           + (f" Air quality is {city['aqi_label'].lower()}, {city['aqi']}." if "aqi" in city else ""),
+                    "end": False}
+        if kind == "song":
+            try:
+                now = await spotify.now_playing()
+            except SpotifyError:
+                now = None
+            if now and now.get("is_playing") and now.get("title"):
+                return {"say": f"This is {now['title']} by {now['artist']}.", "end": False}
+            return {"say": "Listening.", "end": False, "action": "song"}
+        if kind == "look":
+            return {"say": "Show me.", "end": False, "action": "look"}
         if kind == "time":
             return {"say": spoken_time(arg), "end": False}
         if kind == "battery":

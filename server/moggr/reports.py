@@ -34,18 +34,24 @@ def words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2 and w not in STOP}
 
 
+def rank(texts: list[str], query: str) -> list[int]:
+    """Indexes of the texts containing any query word, best first; rarer words count more, ties keep input order."""
+    bags = [words(t) for t in texts]
+    scored = []
+    for i, bag in enumerate(bags):
+        score = sum(math.log(1 + len(bags) / sum(w in b for b in bags)) for w in words(query) if w in bag)
+        if score > 0:
+            scored.append((score, i))
+    scored.sort(key=lambda s: s[0], reverse=True)  # stable
+    return [i for _, i in scored]
+
+
 def search(root: Path, query: str, limit: int = 3) -> dict:
     """Reports ranked by the query words they contain, rarer words counting more. Any word can match, not all.
     No match: every report's topic and date, so the caller can pick one or retry with other words."""
     reports = load(root)
-    bags = [words(r["topic"] + " " + r["text"]) for r in reports]
-    scored = []
-    for r, bag in zip(reports, bags):
-        score = sum(math.log(1 + len(reports) / sum(w in b for b in bags)) for w in words(query) if w in bag)
-        if score > 0:
-            scored.append((score, r))
-    scored.sort(key=lambda s: s[0], reverse=True)  # stable: ties stay newest first
-    matches = [{**r, "text": r["text"][:CAP]} for _, r in scored[:limit]]
+    matches = [{**reports[i], "text": reports[i]["text"][:CAP]}
+               for i in rank([r["topic"] + " " + r["text"] for r in reports], query)[:limit]]
     if matches:
         return {"matches": matches}
     return {"matches": [], "all_reports": [{"topic": r["topic"], "date": r["date"]} for r in reports[:50]]}

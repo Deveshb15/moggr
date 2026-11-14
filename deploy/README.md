@@ -131,3 +131,49 @@ Breakdown after the fix (Home, 1 min each): about 12 mA for the wake word (284 �
 ## Past research search (2026-11-14, plan `docs/plans/2026-11-14-002-*`)
 - `search_reports` (moggr MCP) searches the research reports Hermes saves at `$MOGGR_HERMES_HOME/cron/output/<job>/<time>.md`. Only jobs named `research: …` are included, and only their `## Response`. It returns the top 3 reports in full (6,000-character cap). A report matches if it contains any of the query words; rarer words count more. With no match it lists every report's topic. `SOUL-research.md` tells Zoro to use it for "what did that research say?".
 - Why not GBrain: a benchmark on 2026-11-14 used 16 reports and 25 questions, Claude Haiku 5.5, and blind grading by GPT-6.1 Sol. A reports folder scored 48/50, Hermes session search 40/50, keyword-only GBrain 40/50, and plain Hermes 13/50. GBrain's keyword search returned nothing for many natural questions. Revisit at hundreds of reports.
+
+## Use-case backlog (2026-11-14, plan `docs/plans/2026-11-14-003-*`)
+
+### What's live
+- **"Zoro, what's this?"**: the fast lane says "Show me." and the deck opens the front camera full screen, counts 3-2-1, takes one JPEG (max 1024 px) and turns the camera off. It posts the photo to `/api/voice` as `image/jpeg`, and the server sends it to the desk conversation, so follow-ups work. Tap to cancel. Nothing is stored. The app has the CAMERA permission (granted with `pm grant` at install), and the WebView grants video only to the deck's own address.
+- **"What's this song?"**: if Spotify is playing, Zoro names that track. Otherwise it says "Listening.", the deck records 10 s and posts with `X-Moggr-Mode: song`, AudD names the song (keyless; `AUDD_API_TOKEN` in moggr `.env` raises the limit), and its Spotify ID plays. A song that isn't on Spotify is named but not played.
+- **Air quality**: Open-Meteo US AQI for both cities. It appears in `desk_weather`, the spoken weather and the weather app.
+- **Voice notes**: the `save_note` and `search_notes` tools, stored in `$MOGGR_DATA/notes.jsonl`.
+- **Calendar**: the `calendar.watch` loop and the `todays_meetings` tool. Every 2 minutes, but only once `~/.hermes/google_token.json` exists, it reads the next 12 h through the google-workspace skill's CLI (with Hermes's own Python). It shows the next meeting on Home, and at T-5 min it speaks and sends Telegram.
+- **Rules**: `hermes/SOUL-routines.md` is appended to `SOUL.md` (backup `SOUL.md.bak-routines`). It covers remember-by-voice, notes, meetings, Telegram photo to reminder, watchers (`product-price-monitor` or a monitor URL, `[SILENT]` unless the change happened), release-time one-shots and voice-built routines (`routine: …`, deliver local).
+- **Cron jobs** (IST):
+
+  | Job | When | Delivers to |
+  |---|---|---|
+  | morning briefing | 09:30 | spoken short on the desk, full on Telegram |
+  | daily digest | 18:00 | Telegram, `[SILENT]` if nothing |
+  | memory upkeep | 03:00 | local; toolsets `session_search`, `memory`, set with `cron.jobs.update_job` because the CLI has no toolsets flag |
+  | weekly notes | Sun 19:00 | Telegram |
+  | personal mail digest | 20:00 | Telegram; `scripts/new_mail.py`, `--no-agent` |
+
+  The mail digest's "sender: subject" lines are made without a model, so text inside an email can't steer Zoro. It stays silent until Google is connected.
+- **Verified**:
+  - The briefing ran once and arrived with weather, AQI 90 (Moderate) and news.
+  - A test JPEG sent through `hermes.stream_reply` was described correctly by Haiku.
+  - An Opus/WebM clip sent to AudD returned the track and its Spotify ID.
+
+### Devesh's checklist (only you can do these)
+1. **Share the work calendar**: calendar.google.com → Settings → your calendar → Share with specific people → Zoro's Gmail → "See all event details" (or free/busy if that's all IT allows).
+2. **Google sign-in for Zoro's Gmail**:
+   - In console.cloud.google.com, create a project and enable the Calendar and Gmail APIs.
+   - In Google Auth Platform: set External, then **Publish app**, or the token expires in 7 days.
+   - Create a Desktop OAuth client and download its JSON.
+   - Then on the droplet: `setup.py --install-deps`, `--client-secret <json>`, `--auth-url --services email,calendar`, `--auth-code <redirect URL>`.
+   - Set `MOGGR_CALENDARS=primary,<work address>` in `/home/hermes/moggr/.env` and restart moggr.
+3. **Personal Gmail filters**: forward only bank, card, order and travel senders to Zoro's Gmail. Never forward OTP or sign-in mail.
+4. **For later**:
+   - a GitHub fine-grained token, for dev alerts
+   - a free cricketdata.org key, for the live cricket face
+   - a Swiggy Builders Club invite
+   - which wearable you use
+   - a Kite Connect app
+   - smart-home hardware
+   - IT's OK, for meeting titles and links
+   - say a Hinglish sentence to Zoro, to test speech recognition
+
+Not built: presence detection (an always-on camera vs the phone's battery and heat), the photo-frame face (low value), and ringing the phone (your call).

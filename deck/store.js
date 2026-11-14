@@ -17,6 +17,7 @@ export const state = {
   notice: null,         // the latest desk notification on screen: { id, at, title, body, speak, say }
   asleep: false,        // Sleep: black screen, no wake word, no polling, until a tap wakes it
   battery: null,        // { level: 0..1, charging } from the WebView's battery API
+  meeting: null,        // the next calendar event { title, start } (server's calendar watcher, once Google is connected)
 };
 const subs = new Set();
 const emit = () => subs.forEach((fn) => fn(state));
@@ -230,6 +231,15 @@ function push(role, text) {
 export const DECK_MA = 280, BATTERY_MAH = 6000;
 export const hoursLeft = (level) => Math.max(0, Math.round((level * BATTERY_MAH) / DECK_MA));
 /** "64% · ~13 h", or "64% · charging" while plugged in. */
+/** Home's next-meeting line: "In 25 min · Standup", "Now · Standup", or "3:00 PM · Standup" when it's over an hour off. */
+export function meetingLabel(m, now = Date.now(), tz) {
+  if (!m) return "";
+  const mins = Math.ceil((Date.parse(m.start) - now) / 60000);
+  const when = mins <= 0 ? "Now" : mins < 60 ? `In ${mins} min`
+    : new Date(m.start).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz });
+  return `${when} · ${m.title}`;
+}
+
 export const batteryLabel = (b) => (!b ? "" : `${Math.round(b.level * 100)}% · ` + (b.charging ? "charging" : `~${hoursLeft(b.level)} h`));
 /** One warning per discharge, at 20% then 10%: the threshold just crossed, else null. Plugging in re-arms both. */
 export function batteryWarning(b, warned) {
@@ -344,6 +354,8 @@ function connectEvents() {
       return runCommand(ev);
     } else if (ev.type === "notify") {
       return showNotice(ev);
+    } else if (ev.type === "calendar.next") {
+      state.meeting = ev.start ? { title: ev.title, start: ev.start } : null;
     } else if (ev.type === "spotify") {
       const { type, ...fresh } = ev;
       return spotifyPushed(fresh);

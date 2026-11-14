@@ -1,7 +1,7 @@
 import { h, html, icons } from "../lib/icons.js";
 import { SKINS, put } from "../lib/skins.js";
 import { LOCAL_TZ, WORLD, offsetMinutes, zoneParts } from "../lib/time.js";
-import { batteryLabel, progressMs, spotifyView, state, subscribe } from "../store.js";
+import { batteryLabel, meetingLabel, progressMs, spotifyView, state, subscribe } from "../store.js";
 import { focusStatus } from "./focus.js";
 import { transport } from "./music.js";
 import { wxIcon } from "./weather.js";
@@ -28,6 +28,7 @@ export function mount(el) {
   const wxIco = h("span", { className: "home-wx-icon" }), wxText = h("span");
   const wx = h("div", { className: "home-wx" }, wxIco, wxText);
   const batt = h("div", { className: "eyebrow home-batt" });
+  const meeting = h("div", { className: "eyebrow home-meeting" });
   // Now playing: a glass card while there's a song (playing or paused); a big matted cover card while it plays.
   const art = h("img", { alt: "" });
   const title = h("div", { className: "np-title" });
@@ -47,7 +48,7 @@ export function mount(el) {
     h("div", { className: "home-left" },
       h("div", { className: "home-top" }, day, wx),
       h("a", { href: "#/clock", ariaLabel: "Open Clock" }, time),
-      batt),
+      meeting, batt),
     h("div", { className: "home-right" }, card, tiles));
   el.append(root);
 
@@ -86,6 +87,7 @@ export function mount(el) {
     put(subs.focus, focusStatus());
     put(subs.clock, `${skinName()} face`);
     put(subs.launcher, "Android");
+    put(meeting, meetingLabel(state.meeting, d.getTime(), LOCAL_TZ)); // counts down, so it's redrawn every second
   };
   tick();
   const t = setInterval(() => document.hidden || tick(), 1000); // nothing to draw while hidden (another app, screen off)

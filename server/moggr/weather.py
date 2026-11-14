@@ -6,6 +6,9 @@ import httpx
 CITIES = [("Bangalore", 12.97, 77.59), ("Mumbai", 19.08, 72.88)]
 TTL = 600
 URL = "https://api.open-meteo.com/v1/forecast"
+AQ_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+# US AQI bands (what Open-Meteo reports), upper bound inclusive
+_BANDS = [(50, "Good"), (100, "Moderate"), (150, "Unhealthy for some"), (200, "Unhealthy"), (300, "Very unhealthy")]
 
 # WMO weather codes -> short label
 _LABELS = [
@@ -19,9 +22,13 @@ def label(code: int) -> str:
     return next((name for codes, name in _LABELS if code in codes), "Unknown")
 
 
-def shape(raw: list[dict]) -> list[dict]:
+def band(aqi: int) -> str:
+    return next((name for top, name in _BANDS if aqi <= top), "Hazardous")
+
+
+def shape(raw: list[dict], air: list[dict] | None = None) -> list[dict]:
     out = []
-    for (name, _, _), r in zip(CITIES, raw):
+    for i, ((name, _, _), r) in enumerate(zip(CITIES, raw)):
         cur, day = r["current"], r["daily"]
         out.append({
             "city": name,
@@ -33,6 +40,9 @@ def shape(raw: list[dict]) -> list[dict]:
             "lo": round(day["temperature_2m_min"][0]),
             "hourly": _next_hours(r.get("hourly"), cur.get("time")),
         })
+        aq = air[i].get("current", {}) if air and i < len(air) else {}
+        if (aqi := aq.get("us_aqi")) is not None:
+            out[-1].update(aqi=round(aqi), aqi_label=band(round(aqi)))
     return out
 
 
@@ -65,7 +75,19 @@ class Weather:
             })
             r.raise_for_status()
             data = r.json()
-            self._cache, self._at = shape(data if isinstance(data, list) else [data]), time.time()
+            self._cache, self._at = shape(data if isinstance(data, list) else [data], await self._air()), time.time()
             return {"cities": self._cache, "stale": False}
         except (httpx.HTTPError, KeyError, ValueError):
             return {"cities": self._cache or [], "stale": True}
+
+    async def _air(self) -> list[dict] | None:
+        """Air quality is extra: if it fails, the weather still shows, without AQI."""
+        try:
+            r = await self._client.get(AQ_URL, timeout=10, params={
+                "latitude": ",".join(str(c[1]) for c in CITIES),
+                "longitude": ",".join(str(c[2]) for c in CITIES), "current": "us_aqi"})
+            r.raise_for_status()
+            data = r.json()
+            return data if isinstance(data, list) else [data]
+        except (httpx.HTTPError, ValueError):
+            return None

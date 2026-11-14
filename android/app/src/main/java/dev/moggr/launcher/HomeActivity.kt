@@ -60,9 +60,9 @@ class HomeActivity : Activity() {
         web = newWebView()
         setContentView(web)
         web.loadUrl(intent?.dataString?.takeIf(::isOwnUrl) ?: HOME_URL)
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) // for talking to Zoro
-        }
+        val missing = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA) // talking to Zoro; "what's this?"
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         }
@@ -194,9 +194,13 @@ class HomeActivity : Activity() {
     /** Lets moggr's own page (and only it) use the microphone, once Android has granted it to the app. */
     private inner class Chrome : WebChromeClient() {
         override fun onPermissionRequest(request: PermissionRequest) {
-            val micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            val audio = PermissionRequest.RESOURCE_AUDIO_CAPTURE
-            if (micOk && isOwnUrl(request.origin.toString()) && audio in request.resources) request.grant(arrayOf(audio))
+            val ok = { p: String -> checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED }
+            val allowed = listOfNotNull(
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE.takeIf { ok(Manifest.permission.RECORD_AUDIO) },
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE.takeIf { ok(Manifest.permission.CAMERA) })
+            val grant = request.resources.filter { it in allowed }
+            // only the deck itself, and only what the phone has allowed; anything else is refused whole
+            if (isOwnUrl(request.origin.toString()) && grant.size == request.resources.size) request.grant(grant.toTypedArray())
             else request.deny()
         }
     }

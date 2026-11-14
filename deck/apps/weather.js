@@ -29,7 +29,7 @@ export function mount(el) {
             h("div", { className: "mono dim", textContent: c.city }),
             h("div", { className: "w-temp", textContent: `${c.temp}°` }),
             h("div", { className: "w-label", textContent: c.label }),
-            h("div", { className: "w-hilo mono dim", textContent: `H ${c.hi}°  ·  L ${c.lo}°` })),
+            h("div", { className: "w-hilo mono dim", textContent: `H ${c.hi}°  ·  L ${c.lo}°` + (c.aqi != null ? `  ·  AQI ${c.aqi} ${c.aqi_label}` : "") })),
           h("span", { className: "w-icon" }, html(wxIcon(c.label, c.is_day)))),
         h("div", { className: "w-hours" }, ...(c.hourly || []).slice(0, 6).map((hr, i) =>
           h("div", { className: "w-hour" },

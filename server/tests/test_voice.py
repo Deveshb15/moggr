@@ -281,3 +281,47 @@ def test_whisper_phantom_thank_you_is_dropped():
     assert clean_transcript("Huh?") == ""
     assert clean_transcript("Focus.") == "Focus."
     assert clean_transcript("Open the dashboard") == "Open the dashboard"
+
+
+def test_photo_turn_sends_the_image_to_hermes_without_speech_to_text(make_client):
+    calls = []
+    c = make_client(hermes_ok(calls, reply="That's a USB-C cable."), voice=FakeVoice(heard="never used"))
+    _, lines = turn(c, audio=b"\xff\xd8jpeg" * 300, headers={"Content-Type": "image/jpeg"})
+    assert lines[0] == {"type": "heard", "text": "What's this?"} and lines[-1]["reply"] == "That's a USB-C cable."
+    content = json.loads(calls[0].content)["input"][0]["content"]
+    assert content[0]["type"] == "input_text" and "What is this" in content[0]["text"]
+    assert content[1]["type"] == "input_image" and content[1]["image_url"].startswith("data:image/jpeg;base64,/9hq")
+
+
+def test_look_and_song_commands_hand_the_deck_an_action(make_client):
+    c = make_client(hermes_ok([]), voice=FakeVoice(heard="Hey Zoro, what's this?"))
+    assert turn(c)[1][-1] == {"type": "done", "reply": "Show me.", "earcon": False, "end": False, "action": "look"}
+    c = make_client(hermes_ok([]), voice=FakeVoice(heard="What song is this?"))
+
+    async def silent():
+        return None
+    c.app.state.spotify.now_playing = silent
+    assert turn(c)[1][-1]["action"] == "song"
+
+
+def test_song_recording_is_named_and_played(make_client):
+    def audd(req):
+        assert str(req.url).startswith("https://api.audd.io")
+        return httpx.Response(200, json={"status": "success", "result": {
+            "title": "Kesariya", "artist": "Arijit Singh", "spotify": {"uri": "spotify:track:abc"}}})
+    c = make_client(audd)
+    played = []
+
+    async def play(uri=None, offset=None):
+        played.append(uri)
+    c.app.state.spotify.play = play
+    _, lines = turn(c, headers={"X-Moggr-Mode": "song"})
+    assert [ln["text"] for ln in lines if ln["type"] == "say"] == ["That's Kesariya by Arijit Singh.", "Playing it."]
+    assert lines[-1]["end"] is True and played == ["spotify:track:abc"]
+
+
+def test_unrecognised_or_failed_song_says_so(make_client):
+    c = make_client(lambda req: httpx.Response(200, json={"status": "success", "result": None}))
+    assert turn(c, headers={"X-Moggr-Mode": "song"})[1][-1]["reply"] == "I couldn't tell what song that is."
+    c = make_client(lambda req: httpx.Response(200, json={"status": "error", "error": {"error_message": "limit"}}))
+    assert turn(c, headers={"X-Moggr-Mode": "song"})[1][-1]["reply"] == "I couldn't check that song right now."

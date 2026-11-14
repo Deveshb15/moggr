@@ -47,8 +47,11 @@ async def parse_sse(lines: AsyncIterator[str]) -> AsyncIterator[str]:
 
 
 async def stream_reply(client: httpx.AsyncClient, url: str, key: str, text: str,
-                       session: str = "desk") -> AsyncIterator[str]:
-    body = {"model": "hermes-agent", "input": text, "conversation": session, "stream": True}
+                       session: str = "desk", image: str | None = None) -> AsyncIterator[str]:
+    """image: a data:image/... URL sent with the text (the deck's camera snapshot)."""
+    content = [{"type": "input_text", "text": text}, {"type": "input_image", "image_url": image}] if image else text
+    body = {"model": "hermes-agent", "input": [{"role": "user", "content": content}] if image else text,
+            "conversation": session, "stream": True}
     headers = {"Authorization": f"Bearer {key}", "X-Hermes-Session-Key": session}
     try:
         async with client.stream("POST", f"{url}/v1/responses", json=body, headers=headers,

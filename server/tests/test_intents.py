@@ -162,3 +162,14 @@ def test_battery_is_answered_from_the_decks_last_report():
     assert ask(None) == {"say": "I don't know the deck's battery yet.", "end": False}
     assert ask({"level": 0.64, "charging": False, "hours": 14})["say"] == "The deck is at 64 percent, about 14 hours left."
     assert ask({"level": 0.8, "charging": True, "hours": 17})["say"] == "The deck is at 80 percent and charging."
+
+
+def test_song_and_look_phrases():
+    for t in ("what's this song", "Hey Zoro, what song is this?", "what's playing", "name that song",
+              "who sings this"):
+        assert match(t) == ("song", None), t
+    for t in ("what's this", "what is this thing", "look at this", "can you see this and tell me what it is",
+              "what am I holding", "Zoro, what do you see?"):
+        assert match(t) == ("look", None), t
+    for t in ("what is that", "play a song", "what's the time"):
+        assert match(t) not in (("song", None), ("look", None)), t

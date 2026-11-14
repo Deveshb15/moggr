@@ -542,3 +542,18 @@ test("a long sentence is captioned in even parts, in step with the audio", async
   assert.equal(partAt(parts, 9.9, 10), 4);
   assert.equal(partAt(parts, 1, NaN), 0); // duration unknown until the audio's metadata loads
 });
+
+test("what's-this photos are at most 1024 px wide and never upscaled", async () => {
+  const { photoSize } = await import("./lib/voice.js");
+  assert.deepEqual(photoSize(1280, 720), [1024, 576]);
+  assert.deepEqual(photoSize(640, 480), [640, 480]);
+});
+
+test("Home's next-meeting line counts down, then shows the time when it's over an hour off", async () => {
+  const { meetingLabel } = await import("./store.js");
+  const now = Date.parse("2026-11-14T09:00:00Z");
+  assert.equal(meetingLabel(null, now), "");
+  assert.equal(meetingLabel({ title: "Standup", start: "2026-11-14T09:25:00Z" }, now), "In 25 min · Standup");
+  assert.equal(meetingLabel({ title: "Busy", start: "2026-11-14T08:59:00Z" }, now), "Now · Busy");
+  assert.equal(meetingLabel({ title: "1:1", start: "2026-11-14T10:30:00Z" }, now, "Asia/Kolkata"), "4:00 PM · 1:1");
+});

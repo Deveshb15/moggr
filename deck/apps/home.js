@@ -1,6 +1,6 @@
 import { h, html, icons } from "../lib/icons.js";
 import { SKINS, put } from "../lib/skins.js";
-import { LOCAL_TZ, WORLD, zoneParts } from "../lib/time.js";
+import { LOCAL_TZ, WORLD, offsetMinutes, zoneParts } from "../lib/time.js";
 import { batteryLabel, progressMs, spotifyView, state, subscribe } from "../store.js";
 import { focusStatus } from "./focus.js";
 import { transport } from "./music.js";
@@ -16,7 +16,8 @@ export const HOME_TILES = [
 ];
 const TILE_ICON = { launcher: "apps" };
 const p2 = (n) => String(n).padStart(2, "0");
-const AWAY = WORLD.find(([, tz]) => tz !== LOCAL_TZ) || WORLD[0]; // the first other city, for the World tile
+// the first city in another time zone, for the World tile; by offset, since a phone may say Asia/Calcutta for Asia/Kolkata
+const AWAY = WORLD.find(([, tz]) => offsetMinutes(tz) !== offsetMinutes(LOCAL_TZ)) || WORLD[0];
 const skinName = () => {
   try { return SKINS.find((s) => s.id === localStorage.getItem("moggr.clockSkin"))?.name || SKINS[0].name; } catch { return SKINS[0].name; }
 };

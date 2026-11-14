@@ -1,43 +1,50 @@
-# moggr design language — after Apple HomeView
+# moggr design language: HomeView faces
 
-Research notes (Nov 2026) and the rules the deck now follows.
+The deck follows Apple HomeView (October 2026). Each screen sits on one flat face colour, with text in that colour's
+own tones and giant compressed numerals as the hero. Plan: `docs/plans/2026-11-14-001-feat-homeview-faces-redesign-plan.md`.
 
-## What HomeView does (from Apple's launch page and product shots)
+## What HomeView does (from about 25 review photos: 9to5Mac, Six Colors, MacRumors)
 
-Apple announced HomeView on 13 Oct 2026: a 7" square smart display that runs "faces" like a watch.
+- **One flat, saturated colour per face.** It uses coral, sky, mint, teal and cream. It doesn't use dark glass on a gradient.
+- **Tone on tone.** Text is the face colour pushed lighter or darker: cream on coral, navy on sky, forest on mint.
+- **Giant compressed numerals** (SF Compressed) carry the screen and nearly reach its edges.
+- **Glass tiles are tinted by the face.** Small caps labels sit in a softer tone of the ink.
+- **Media takes over the face.** Music and TV fill the screen with the cover's colour, with a compressed uppercase title.
+- **The personality comes from a character** (Snoopy), not from decoration.
+- **Faces follow the day**, down to a dim bedside face at night.
 
-- **The UI sits on a wallpaper, never on flat black.** Each face is a photo, a "Flow" colour field or the album art. The UI is only white text and glass over it.
-- **Frosted glass tiles.** The "Home Modular" dashboard is a bento grid of translucent tiles with a lit top edge and ~28px corners. Small tiles put the glyph in the middle and a two-line label (name plus room) under it. A large tile holds one big value ("68").
-- **Huge, light numerals.** The time and temperature are the hero. The photo face uses tall glass digits behind the subject.
-- **Art takes over the screen.** Music and TV fill the whole screen with a colour wash taken from the cover art. Large art, white title, grey artist, a thin scrubber and glass transport buttons.
-- **Glass pill buttons with an icon and a label** ("Ingredients", "Start Cooking") sit over full-bleed photos.
-- **Siri** is centred white text on black, lit from below by a soft spectral glow.
-- **Faces follow the day.** They wake with the house and wind down at night, down to 0.3 nits by the bed.
-- **Proximity.** The screen shows more information the closer you stand.
-
-Supporting references: iOS StandBy and Live Activities (Mobbin), the Apple Music now-playing screen (art-tinted backdrop, lyrics, glass controls), and Apple Weather city cards (big light temperature on a tinted card). Patterns from 60fps.design: Liquid Glass, Idle Animation, Widget and Player.
-
-## How moggr translates it (937×411 landscape, battery-sensitive phone)
+## How moggr does it
 
 | HomeView | moggr |
 |---|---|
-| Photo or Flow face | A static two-glow gradient on `body` that follows the part of day (`data-tod`: dawn, day, dusk, night). Night is almost black. |
-| Album-art wash | The existing blurred `.backdrop` on Music and on the Home now-playing card. |
-| Glass tiles | `--well` (white at 10%) plus `--ring` (hairline and lit top edge). Every tile, card, chip and button uses these tokens. |
-| Home Modular | The Home app grid uses square glass tiles with the glyph and name inside. |
-| Floating glass | The banner and voice pill use `--float` with `backdrop-filter`. |
-| Monochrome UI | Kept. Colour lives only in the wallpaper and the art. |
+| A face per moment | `deck/lib/faces.js` holds 17 faces in five families picked by time of day: Paper (5–9), Brights (9–13), Duo (13–17), Jewel (17–21) and a dim "moonlight" night (21–5). The face within a family changes daily. |
+| Tone-on-tone ink | Each face has `face`, `ink` (numerals) and an optional `text` (labels). `tokens()` derives `--soft`, the glass (`--tile`, `--press`, `--ring`), `--line`, the floating surface (`--deep`, `--on-deep`) and the art mount (`--matte`). |
+| SF Compressed | Roboto Flex at width 25 and weight 760 (`.num`). Weather and Focus use thinner, wider cuts of the same font. Inter covers the rest of the UI. |
+| Media face | While a song plays, Home and Music take the cover's colour: 24×24 canvas, dominant vivid hue, contrast-fixed. The cover is never recoloured; it gets a mount. |
+| Snoopy | Zoro's eyes: two pills in the face's ink. They widen when listening, glance sideways while thinking and bob while speaking. |
 
 ## Rules
 
-1. Never put a solid dark surface on the wallpaper. Use `var(--well)` and `var(--ring)`.
-2. Use `backdrop-filter` only on layers that float over changing content. Over a smooth gradient the blur shows nothing and costs GPU.
-3. Make numbers the hero: weight 200–500, tight tracking, `tabular-nums`.
-4. Use 26–28px corners on tiles and 999px on pills. Nested radii are concentric.
-5. Nothing on the wallpaper animates. Motion happens only on touch (scale 0.95) or while Zoro is busy, which keeps the deck at 0 fps when idle.
+1. **Contrast is tested, not eyeballed.** Numerals reach at least 3:1 and labels and secondary text at least 4.5:1 on every face, including faces taken from covers. `deck/app.test.mjs` fails on any face that doesn't. Fix a failing face by deepening its face or ink within the same hue.
+2. **Colours come only from tokens.** The stylesheet may read only the custom properties `tokens()` sets, and a test enforces this. CSS never mixes colours itself, so the device WebView doesn't need `color-mix()`.
+3. **Nothing loops when idle.** The eyes animate only while listening, thinking or speaking, and blink once on an event (waking, the end of a turn); a test guards this. Face changes fade once, and never on the first paint.
+4. **No blurs.** The blurred album-art backdrops are gone. Floating layers use the solid `--deep` tone.
+5. **Night beats everything.** From 21:00 the deck shows the dim "moonlight" face and ignores cover colours.
+6. **Fallback type fits.** Giant numeral sizes grow only when Roboto Flex has loaded (`html.flex`). A fallback font gets sizes that still fit.
 
-## Next ideas (not built)
+## The finish (lessons from studying HomeView close-ups, Nov 14)
 
-- An ambient "face" mode after idle: a full-screen photo or art with a giant glass clock (the HomeView photo face).
-- A Siri-style spectral glow under the voice pill while Zoro listens.
-- More detail on approach. The phone's camera or proximity sensor could switch between a glanceable face and the controls.
+- **Two inks, not one.** Every face has a dark or primary `--ink`/`--text` and a luminous `--accent` (lime on mint, sky on cream, peach on coral). The accent is for highlights: lit seconds ticks, the second hand, a today ring, the hands' mount. It isn't for small text.
+- **Two numeral voices.** Compressed (`.num`, width 25) is only for the time. Dates and temperatures use regular width, bold and tight (`.cal-day`, `.cal-temp`, `.w-temp`), as HomeView's "11" and "52°" do.
+- **A device type scale, not a web page's.** Eyebrows are 15px bold caps; labels 16–18px; complications 22–26px; nothing is under 12px. The deck is read from a metre away.
+- **Corners and columns.** The content keeps one outer margin, with complications anchored to its corners (Stack, Home) and hairlines between columns (Weather, World). Cards appear only where something is tappable.
+- **Tiles are lit glass.** They are always lighter than the face, with a bright top edge and a soft lift on light faces. Each has a glyph top-left and a name plus a live second line bottom-left. With a song card above them, they go compact.
+- **Never truncate a helper sentence.** If it doesn't fit, it doesn't belong there. The now-playing card only exists when there's a song.
+
+## Not built yet
+
+- A full-screen edge glow while Zoro listens.
+- Showing more detail as you get closer to the device.
+- Self-hosting Roboto Flex for offline use.
+- Matching the Android WebView's pre-load background to the current face.
+- An idle photo face.

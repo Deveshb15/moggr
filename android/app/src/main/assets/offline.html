@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>moggr</title>
   <style>
-    html, body { height: 100%; margin: 0; background: #000; color: #f2f2f2; font-family: system-ui, Roboto, sans-serif; }
+    /* The deck's Paper face (see deck/lib/faces.js "cream"). No web fonts offline: Android's built-in condensed Roboto. */
+    html, body { height: 100%; margin: 0; background: #f3ede2; color: #a3351a; font-family: system-ui, Roboto, sans-serif; }
     body { display: grid; place-items: center; text-align: center; }
-    .t { font-size: 120px; font-weight: 200; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
-    .s { color: #8a8a8e; font-size: 15px; margin-top: 10px; }
-    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ff9f0a; margin-right: 8px; animation: p 1.2s infinite; }
+    .t { font-family: sans-serif-condensed, "Roboto Condensed", system-ui, sans-serif; font-size: 200px; font-weight: 700; line-height: 0.85; letter-spacing: -0.02em; color: #e0542e; font-variant-numeric: tabular-nums; }
+    .s { font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 18px; }
+    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e0542e; margin-right: 8px; vertical-align: 1px; animation: p 1.2s infinite; }
     @keyframes p { 50% { opacity: .25 } }
   </style>
 </head>

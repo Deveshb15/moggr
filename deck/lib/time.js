@@ -27,8 +27,9 @@ export function relLabel(mins) {
 /** Comparable calendar-day number, so month and year boundaries compare correctly. */
 export const dayKey = (p) => p.year * 10000 + p.month * 100 + p.day;
 export const isNight =(hour) => hour < 6 || hour >= 18;
-/** Wallpaper mood for an hour, like HomeView faces that wake and wind down with the house. */
-export const partOfDay = (hour) => hour < 5 ? "night" : hour < 9 ? "dawn" : hour < 17 ? "day" : hour < 21 ? "dusk" : "night";
+/** Which face family an hour gets, like HomeView faces that wake and wind down with the house. */
+export const partOfDay = (hour) =>
+  hour < 5 ? "night" : hour < 9 ? "dawn" : hour < 13 ? "day" : hour < 17 ? "afternoon" : hour < 21 ? "dusk" : "night";
 export const hhmm = (d = new Date()) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 const NS = "http://www.w3.org/2000/svg";
@@ -40,17 +41,11 @@ function svgEl(tag, attrs, parent) {
 }
 
 /** Builds an analog face; returns { el, set(tz, date) }. Night faces go dark like the macOS widget. */
-export function analogClock({ numbers = false } = {}) {
+export function analogClock() {
   const svg = svgEl("svg", { viewBox: "-50 -50 100 100", class: "analog" });
   svgEl("circle", { r: 48, class: "face" }, svg);
   for (let i = 0; i < 12; i++) {
-    if (numbers) {
-      const a = ((i + 1) * 30 * Math.PI) / 180;
-      const t = svgEl("text", { x: (Math.sin(a) * 37).toFixed(2), y: (-Math.cos(a) * 37 + 4.2).toFixed(2), class: "num" }, svg);
-      t.textContent = i + 1;
-    } else {
-      svgEl("rect", { x: -1.5, y: -44, width: 3, height: i % 3 ? 5 : 9, class: "tick", transform: `rotate(${i * 30})` }, svg);
-    }
+    svgEl("rect", { x: -1.5, y: -44, width: 3, height: i % 3 ? 5 : 9, class: "tick", transform: `rotate(${i * 30})` }, svg);
   }
   const h = svgEl("line", { x1: 0, y1: 6, x2: 0, y2: -24, "stroke-width": 5, class: "hand" }, svg);
   const m = svgEl("line", { x1: 0, y1: 8, x2: 0, y2: -36, "stroke-width": 3.5, class: "hand" }, svg);
@@ -73,15 +68,16 @@ export function worldClocks(size = "md") {
   const wrap = document.createElement("div");
   wrap.className = `world ${size}`;
   const items = WORLD.map(([city, tz]) => {
-    const c = analogClock({ numbers: size === "lg" });
+    const c = analogClock();
     const cell = document.createElement("div");
     cell.className = "world-cell";
     const name = Object.assign(document.createElement("div"), { className: "city", textContent: city });
+    const time = Object.assign(document.createElement("div"), { className: "w-time num" });
     const day = Object.assign(document.createElement("div"), { className: "day" });
     const off = Object.assign(document.createElement("div"), { className: "off" });
-    cell.append(c.el, name, day, off);
+    cell.append(c.el, name, time, day, off);
     wrap.append(cell);
-    return { tz, c, day, off };
+    return { tz, c, time, day, off };
   });
   return {
     el: wrap,
@@ -90,9 +86,12 @@ export function worldClocks(size = "md") {
       const today = dayKey(zoneParts(LOCAL_TZ, d));
       for (const it of items) {
         it.c.set(it.tz, d);
+        const p = zoneParts(it.tz, d), t = `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
+        if (it.time.textContent !== t) it.time.textContent = t;
         const k = dayKey(zoneParts(it.tz, d));
         it.day.textContent = k === today ? "Today" : k > today ? "Tomorrow" : "Yesterday";
-        it.off.textContent = relLabel(offsetMinutes(it.tz, d) - local);
+        const diff = offsetMinutes(it.tz, d) - local;
+        it.off.textContent = diff ? relLabel(diff) : "Local time";
       }
     },
   };

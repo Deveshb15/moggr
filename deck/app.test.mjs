@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+const CSS = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+import { FACES, FACE_VARS, FAMILIES, contrast, faceFromPixels, luminance, resolveFace, scheduledFace, tokens } from "./lib/faces.js";
 import { togglePin } from "./apps/apps.js";
+import { eyesState, openness } from "./apps/zoro.js";
 import { PRESETS, control, remaining } from "./apps/focus.js";
 import { backTarget, routeFromHash } from "./lib/route.js";
-import { SKINS, handAngles, swipeTo } from "./lib/skins.js";
+import { SKINS, handAngles, monthCells, swipeTo } from "./lib/skins.js";
 import { dayKey, offsetMinutes, partOfDay, relLabel, zoneParts } from "./lib/time.js";
 
 test("zone offsets, including half-hour and DST", () => {
@@ -45,6 +49,14 @@ test("clock skins: swipe wraps both ways and ignores small drags", () => {
   assert.equal(swipeTo(2, 20), 2);
 });
 
+test("calendar face: Monday-first grid with padding before the 1st", () => {
+  const nov = monthCells(2026, 11); // 1 Nov 2026 is a Sunday
+  assert.equal(nov.filter((c) => c === 0).length, 6);
+  assert.equal(nov.at(-1), 30);
+  assert.equal(monthCells(2027, 2).at(-1), 28);
+  assert.equal(monthCells(2028, 2).at(-1), 29);
+  assert.equal(monthCells(2026, 6)[0], 1); // 1 Jun 2026 is a Monday: no padding
+});
 test("hand angles", () => {
   assert.deepEqual(handAngles({ hour: 15, minute: 0, second: 0 }), { h: 90, m: 0, s: 0 });
   assert.deepEqual(handAngles({ hour: 0, minute: 30, second: 30 }), { h: 15.25, m: 183, s: 180 });
@@ -419,7 +431,80 @@ test("battery label, hours left and one warning per discharge at 20% then 10%", 
   assert.equal(batteryWarning({ level: 0.08, charging: false }, warned), null);
 });
 
-test("wallpaper follows the day and stays dark for the bedside at night", () => {
-  assert.deepEqual([0, 4, 5, 8, 9, 16, 17, 20, 21, 23].map(partOfDay),
-    ["night", "night", "dawn", "dawn", "day", "day", "dusk", "dusk", "night", "night"]);
+test("face family follows the day and goes red-on-black for the bedside at night", () => {
+  assert.deepEqual([0, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 23].map(partOfDay),
+    ["night", "night", "dawn", "dawn", "day", "day", "afternoon", "afternoon", "dusk", "dusk", "night", "night"]);
+});
+
+test("every face reads: numerals at 3:1, labels and secondary text at 4.5:1", () => {
+  for (const [name, f] of Object.entries(FACES)) {
+    const t = tokens(f);
+    assert.ok(contrast(f.ink, f.face) >= 3, `${name} ink ${contrast(f.ink, f.face).toFixed(2)}`);
+    assert.ok(contrast(t["--text"], f.face) >= 4.5, `${name} text ${contrast(t["--text"], f.face).toFixed(2)}`);
+    assert.ok(contrast(t["--soft"], f.face) >= 4.5, `${name} soft ${contrast(t["--soft"], f.face).toFixed(2)}`);
+    assert.ok(contrast(t["--on-deep"], t["--deep"]) >= 4.5, `${name} pill text`);
+    assert.ok(contrast(t["--accent"], f.face) >= 1.3, `${name} accent is visible (${contrast(t["--accent"], f.face).toFixed(2)})`);
+  }
+});
+
+test("every face is used by the schedule, and the stylesheet reads only colours tokens() sets", () => {
+  const used = new Set(Object.values(FAMILIES).flat());
+  assert.deepEqual([...used].sort(), Object.keys(FACES).sort());
+  const set = Object.keys(tokens(FACES.coral));
+  assert.deepEqual(set.filter((k) => k.startsWith("--")).sort(), [...FACE_VARS].sort());
+  const local = ["--dock", "--num", "--s", "--eye", "--dx", "--dy", "--spring", "--lvl"]; // layout variables, not colours
+  for (const [, v] of CSS.matchAll(/var\((--[a-z-]+)/g)) assert.ok(FACE_VARS.includes(v) || local.includes(v), `style.css reads unknown ${v}`);
+});
+
+test("Zoro's eyes never loop while idle outside the Zoro app: only active states and one-shot reactions move", () => {
+  for (const [, sel, body] of CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    if (!/animation\s*:/.test(body) || !sel.includes(".eyes")) continue;
+    // allowed: active states, one-shot reactions, and the Zoro app's own big eyes (a screen you open on purpose)
+    assert.match(sel, /\.(listening|thinking|speaking|blink|wake)|\.z-side/, `idle eyes rule animates: ${sel.trim()}`);
+  }
+  assert.ok(!/\.orb\b/.test(CSS), "the old orb is gone");
+  assert.equal(eyesState("idle"), "idle");
+  assert.equal(eyesState("idle", true), "thinking");
+  assert.equal(eyesState("listening"), "listening");
+  assert.equal(eyesState("thinking"), "thinking");
+  assert.equal(eyesState("speaking", true), "speaking");
+  assert.equal(eyesState("bogus"), "idle");
+  assert.equal(openness(0.01, 0.01), 0, "room noise keeps the eyes at rest");
+  assert.equal(openness(1, 0.01), 1, "shouting caps at fully open");
+  assert.ok(openness(0.08, 0.01) > 0 && openness(0.08, 0.01) < 1);
+});
+
+test("schedule: same day and hour give the same face, the next day another face of the same family", () => {
+  const a = scheduledFace(new Date(2026, 10, 14, 10)), b = scheduledFace(new Date(2026, 10, 14, 11, 59));
+  const c = scheduledFace(new Date(2026, 10, 15, 10));
+  assert.equal(a.slot, "day");
+  assert.equal(a.name, b.name);
+  assert.notEqual(a.name, c.name);
+  assert.ok(FAMILIES.day.includes(c.name));
+  assert.equal(scheduledFace(new Date(2026, 10, 14, 0)).name, "night");
+  assert.equal(scheduledFace(new Date(2026, 10, 14, 4, 59)).name, "night");
+});
+
+const pixels = (...rgbs) => new Uint8ClampedArray(rgbs.flatMap(([r, g, b]) => Array(50).fill([r, g, b, 255]).flat()));
+
+test("cover colours: the dominant vivid hue becomes a face whose labels read at 4.5:1", () => {
+  const yellow = faceFromPixels(pixels([240, 200, 30], [20, 20, 20]));
+  const blue = faceFromPixels(pixels([30, 80, 220], [250, 250, 250]));
+  const neon = faceFromPixels(pixels([255, 240, 120]));
+  const grey = faceFromPixels(pixels([0, 0, 0], [128, 128, 128], [255, 255, 255]));
+  for (const f of [yellow, blue, neon, grey]) assert.ok(contrast(f.face, f.ink) >= 4.5, JSON.stringify(f));
+  assert.ok(luminance(yellow.face) > luminance(yellow.ink), "yellow art: light face, dark ink");
+  assert.ok(luminance(blue.face) < luminance(blue.ink), "blue art: dark face, light ink");
+  assert.equal(faceFromPixels(new Uint8ClampedArray()), null);
+  assert.equal(faceFromPixels(null), null);
+});
+
+test("Home and Music take the cover's colour while playing, but never at night or on other screens", () => {
+  const cover = { face: "#3355aa", ink: "#ffffff" }, noon = new Date(2026, 10, 14, 12), late = new Date(2026, 10, 14, 22);
+  assert.equal(resolveFace({ date: noon, route: "home", playing: true, coverFace: cover }).face, cover);
+  assert.equal(resolveFace({ date: noon, route: "music", playing: true, coverFace: cover }).face, cover);
+  assert.notEqual(resolveFace({ date: noon, route: "clock", playing: true, coverFace: cover }).face, cover);
+  assert.notEqual(resolveFace({ date: noon, route: "home", playing: false, coverFace: cover }).face, cover);
+  assert.notEqual(resolveFace({ date: noon, route: "home", playing: true, coverFace: null }).face, cover);
+  assert.equal(resolveFace({ date: late, route: "home", playing: true, coverFace: cover }).face, FACES.night);
 });

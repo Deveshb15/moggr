@@ -247,6 +247,7 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
         if (loud) lastLoudAt = elapsed;
         const step = vadStep({ elapsed, heardSpeechAt, lastLoudAt, maxLevel, noSpeechTimeout, strict });
         globalThis.__moggrTrace?.push(["rec", Math.round(elapsed), +rms.toFixed(4), +lv.floor.toFixed(4)]); // tuning aid
+        globalThis.dispatchEvent?.(new CustomEvent("moggr:level", { detail: { rms, floor: lv.floor } })); // Zoro's eyes follow your voice
         if (step !== "wait") resolve(step);
       }, 50);
     });

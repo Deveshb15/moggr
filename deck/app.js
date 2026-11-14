@@ -9,8 +9,9 @@ import * as world from "./apps/world.js";
 import * as zoro from "./apps/zoro.js";
 import { h, html, icons } from "./lib/icons.js";
 import { backAction, routeFromHash } from "./lib/route.js";
-import { hhmm, partOfDay } from "./lib/time.js";
-import { dismissNotice, native, setAsleep, start, subscribe, voice } from "./store.js";
+import { faceFromPixels, resolveFace, tokens } from "./lib/faces.js";
+import { hhmm } from "./lib/time.js";
+import { dismissNotice, native, setAsleep, start, state, subscribe, voice } from "./store.js";
 
 const APPS = { home, music, clock, zoro, weather, world, focus, apps, launcher };
 const view = document.getElementById("view");
@@ -28,6 +29,42 @@ function render() {
   view.className = `view v-${route}`;
   cleanup = APPS[route].mount(view) || null;
   document.querySelectorAll(".dock [data-go]").forEach((b) => b.classList.toggle("on", b.dataset.go === route));
+  paintFace();
+}
+
+// ---------- face: one flat colour for the whole deck (see lib/faces.js) ----------
+// Home and Music take the album cover's colour while music plays; the colour is read once per cover from a 24×24 canvas
+// (Spotify's image CDN allows it). Anything that fails just keeps the scheduled face.
+const covers = new Map(); // art URL → face, or null when it couldn't be read
+function readCover(url) {
+  if (covers.has(url)) return;
+  covers.set(url, null);
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    try {
+      const c = document.createElement("canvas");
+      c.width = c.height = 24;
+      const x = c.getContext("2d", { willReadFrequently: true });
+      x.drawImage(img, 0, 0, 24, 24);
+      covers.set(url, faceFromPixels(x.getImageData(0, 0, 24, 24).data));
+    } catch { /* tainted canvas: keep null */ }
+    if (covers.size > 12) covers.delete(covers.keys().next().value);
+    paintFace();
+  };
+  img.src = url;
+}
+let faceKey = "";
+const themeMeta = document.querySelector('meta[name="theme-color"]');
+function paintFace() {
+  const np = state.spotify?.now;
+  if (np?.art) readCover(np.art);
+  const { key, face } = resolveFace({ route, playing: !!np?.is_playing, coverFace: np?.art ? covers.get(np.art) : null });
+  if (key === faceKey) return; // writing the same properties again would still restyle the whole page
+  faceKey = key;
+  for (const [k, v] of Object.entries(tokens(face))) document.body.style.setProperty(k, v);
+  themeMeta?.setAttribute("content", face.face);
+  if (!document.body.classList.contains("faded")) setTimeout(() => document.body.classList.add("faded"), 100); // later changes fade
 }
 
 // Called by the Android launcher for the hardware/gesture back.
@@ -49,11 +86,12 @@ function dockBtn(name, label, child, extra = "") {
   return a;
 }
 const nowBtn = dockBtn("music", "Now playing", h("span", { className: "dock-np" }, dockArt, html(icons.music)));
-// The dock orb is the talk button (like a car's voice button); the Zoro app lives in the launcher.
-const zoroBtn = h("button", { className: "dock-btn dock-zoro", ariaLabel: "Talk to Zoro", onclick: () => voice.talk() }, zoro.orb("xs"));
-const pillOrb = zoro.orb("xs");
+// The dock eyes are the talk button (like a car's voice button); the Zoro app lives in the launcher.
+const dockEyes = zoro.eyes("xs");
+const zoroBtn = h("button", { className: "dock-btn dock-zoro", ariaLabel: "Talk to Zoro", onclick: () => voice.talk() }, dockEyes);
+const pillEyes = zoro.eyes("xs");
 const pillText = h("span", { className: "pill-text" });
-const pill = h("a", { className: "voice-pill", href: "#/zoro", hidden: true }, pillOrb, pillText);
+const pill = h("a", { className: "voice-pill", href: "#/zoro", hidden: true }, pillEyes, pillText);
 let pillTimer, pillKey = "", pillDismissed = false;
 const sleepBtn = h("button", { className: "dock-btn", ariaLabel: "Sleep", onclick: () => setAsleep(true) }, html(icons.moon));
 const dock = h("nav", { className: "dock" },
@@ -61,7 +99,12 @@ const dock = h("nav", { className: "dock" },
   h("div", { className: "dock-spacer" }), sleepBtn, dockBtn("home", "Home", html(icons.house)));
 // Black, so nothing lit is left while the phone counts down to screen-off. A tap wakes it and does nothing else.
 const sleepCover = h("button", { className: "sleep-cover", ariaLabel: "Wake", hidden: true, onclick: () => setAsleep(false) });
-subscribe((s) => (sleepCover.hidden = !s.asleep));
+let wasAsleep = false;
+subscribe((s) => {
+  sleepCover.hidden = !s.asleep;
+  if (wasAsleep && !s.asleep) document.querySelectorAll(".eyes").forEach((e) => zoro.react(e, "wake")); // a hello on waking
+  wasAsleep = s.asleep;
+});
 
 function renderPins() {
   pins.replaceChildren(...(native ? apps.getPins() : []).map((p) =>
@@ -74,16 +117,14 @@ subscribe((s) => {
   if (art) { if (dockArt.src !== art) dockArt.src = art; } else dockArt.removeAttribute("src");
   nowBtn.classList.toggle("playing", !!s.spotify?.now?.is_playing);
   const v = s.voice.state;
-  for (const o of [zoroBtn.querySelector(".orb"), pillOrb]) {
-    o.classList.toggle("busy", s.busy || v === "thinking");
-    o.classList.toggle("listening", v === "listening");
-    o.classList.toggle("speaking", v === "speaking");
-  }
+  paintFace();
+  for (const e of [dockEyes, pillEyes]) zoro.setEyes(e, zoro.eyesState(v, s.busy));
   // Floating caption so a voice turn works from any screen. It goes away shortly after Zoro finishes, or when
   // swiped. Only react to voice changes: other state (Spotify polls every few seconds) must not re-arm the timer.
   const key = `${v}|${s.voice.heard}|${s.voice.caption}`;
   if (key === pillKey) return;
   if (v === "listening" && !pillKey.startsWith("listening")) pillDismissed = false; // a new turn shows it again
+  if (v === "idle" && pillKey && !pillKey.startsWith("idle")) document.querySelectorAll(".eyes").forEach((e) => zoro.react(e, "happy")); // answered
   pillKey = key;
   pillText.textContent = v === "listening" ? "Listening…" : v === "thinking" ? s.voice.heard || "Thinking…" : s.voice.caption || "";
   clearTimeout(pillTimer);
@@ -96,7 +137,7 @@ const noticeTitle = h("div", { className: "notice-title" });
 const noticeBody = h("div", { className: "notice-body" });
 const noticeTime = h("span", { className: "mono dim" });
 const notice = h("button", { className: "notice", hidden: true, ariaLabel: "Dismiss notification", onclick: dismissNotice },
-  zoro.orb("xs"), h("span", { className: "notice-text" }, noticeTitle, noticeBody), noticeTime);
+  zoro.eyes("xs"), h("span", { className: "notice-text" }, noticeTitle, noticeBody), noticeTime);
 subscribe((s) => {
   const n = s.notice;
   notice.hidden = !n;
@@ -105,6 +146,13 @@ subscribe((s) => {
   noticeBody.textContent = n.body;
   noticeBody.hidden = !n.body;
   noticeTime.textContent = new Date(n.at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+});
+
+// While Zoro listens, the eyes open wider the louder you speak (web mic only; a phone-recorded turn has no levels,
+// so the eyes just breathe). The level arrives every 50 ms, and only during a turn.
+window.addEventListener("moggr:level", (e) => {
+  const o = zoro.openness(e.detail.rms, e.detail.floor).toFixed(2);
+  document.querySelectorAll(".eyes.listening").forEach((el) => el.style.setProperty("--lvl", o));
 });
 
 // Swipe the pill sideways or down to dismiss it; a plain tap still opens Zoro.
@@ -151,9 +199,14 @@ document.body.append(pill, notice, sleepCover);
 window.addEventListener("hashchange", render);
 window.addEventListener("moggr:pins", renderPins);
 // The dock shows minutes, so wake once a minute, on the minute.
-const tick = () => { dockTime.textContent = hhmm(); document.body.dataset.tod = partOfDay(new Date().getHours()); setTimeout(tick, 60_000 - (Date.now() % 60_000)); };
+const tick = () => { dockTime.textContent = hhmm(); paintFace(); setTimeout(tick, 60_000 - (Date.now() % 60_000)); };
 tick();
 renderPins();
 start();
 render();
 navigator.serviceWorker?.register("/sw.js");
+// Giant numerals are sized for Roboto Flex's compressed width; until it has loaded (or if it never does), a wider
+// fallback font gets smaller sizes so the time still fits.
+document.fonts?.load('760 100px "Roboto Flex"', "0123456789:").then((loaded) => {
+  if (loaded.length) document.documentElement.classList.add("flex");
+}).catch(() => {});

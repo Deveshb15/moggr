@@ -8,7 +8,7 @@ const load = () => { try { return Math.max(0, SKINS.findIndex((s) => s.id === lo
 export function mount(el) {
   let index = load();
   let skin = null;
-  let info = "";
+  let info = "", city = null;
   const stage = h("div", { className: "clock-stage" });
   const dots = h("div", { className: "pager" }, ...SKINS.map(() => h("span")));
   const root = h("div", { className: "clockapp" }, stage, dots);
@@ -19,6 +19,7 @@ export function mount(el) {
     stage.replaceChildren(skin.el);
     skin.set(new Date());
     skin.info(info);
+    skin.weather?.(city);
     [...dots.children].forEach((d, i) => d.classList.toggle("on", i === index));
     try { localStorage.setItem(KEY, SKINS[index].id); } catch {}
   };
@@ -36,7 +37,9 @@ export function mount(el) {
   const off = subscribe((s) => {
     const c = s.weather?.cities?.[0];
     info = c ? `${c.city} · ${c.temp}° ${c.label}` : "";
+    city = c || null;
     skin?.info(info);
+    skin?.weather?.(city);
   });
   show();
   const t = setInterval(() => document.hidden || skin.set(new Date()), 1000); // nothing to draw while hidden (another app, screen off)

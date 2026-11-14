@@ -36,16 +36,3 @@ export function h(tag, props = {}, ...children) {
   e.append(...children.filter((c) => c != null));
   return e;
 }
-
-/** Background image layer that blurs the current album art behind a screen. */
-export function artBackdrop() {
-  const img = h("img", { className: "backdrop-img", alt: "" });
-  const el = h("div", { className: "backdrop" }, img);
-  return {
-    el,
-    set(url) {
-      if (url) { if (img.src !== url) img.src = url; el.classList.add("on"); }
-      else el.classList.remove("on");
-    },
-  };
-}

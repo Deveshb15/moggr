@@ -1,4 +1,4 @@
-import { artBackdrop, h, html, icons } from "../lib/icons.js";
+import { h, html, icons } from "../lib/icons.js";
 import { api, native, post, progressMs, refreshPlaylists, spotifyDo, spotifyView, state, subscribe, toast, voice } from "../store.js";
 
 export const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
@@ -94,7 +94,6 @@ const rowText = (name, sub) => h("span", { className: "row-text" },
   h("span", { className: "row-name", textContent: name }), h("span", { className: "row-sub", textContent: sub || "" }));
 
 export function mount(el) {
-  const bg = artBackdrop();
   const art = h("img", { className: "art-lg", alt: "" });
 
   // ---- player ----
@@ -135,7 +134,7 @@ export function mount(el) {
   const idleBody = h("div", { className: "idle-body" }, idleHead, idleShelf);
   const idle = h("div", { className: "music-idle", hidden: true }, idleBody);
   const connect = h("div", { className: "music-connect", hidden: true }, connectPrompt());
-  el.append(bg.el, player, idle, connect);
+  el.append(player, idle, connect);
 
   // ---- shelf: swipe it down (or tap the toggle) to hide it; the song then sits centred beside the art ----
   // Transforms only, so the motion stays on the GPU: the shelf slides out while the whole block shifts down by half its
@@ -395,7 +394,7 @@ export function mount(el) {
     viewState = view.state;
     if (view.state === "connect") {
       closeOpen?.();
-      bg.set(null); player.hidden = idle.hidden = true; connect.hidden = false;
+      player.hidden = idle.hidden = true; connect.hidden = false;
       return;
     }
     connect.hidden = true;
@@ -408,7 +407,6 @@ export function mount(el) {
     open?.mini?.update(np);
     const key = s.playlists.map((p) => p.uri).join();
     if (!playing) {
-      bg.set(null);
       wasPlaying = false;
       idleSub.textContent = view.message || "Pick a playlist — it plays on your Mac.";
       idleReconnect.hidden = view.action !== "reconnect";
@@ -420,7 +418,6 @@ export function mount(el) {
       return;
     }
     paintBanner(view);
-    bg.set(np.art);
     title.textContent = np.title;
     artist.textContent = np.artist || "";
     next.textContent = s.nextSong ? `Next: ${s.nextSong.name}${s.nextSong.sub ? ` — ${s.nextSong.sub}` : ""}` : "";

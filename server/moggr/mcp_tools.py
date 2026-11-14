@@ -1,11 +1,14 @@
 """MCP server Hermes connects to (registered as `moggr`, so tools appear as mcp_moggr_*)."""
+import asyncio
 import time
 import uuid
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
 from .events import Hub
 from .pages import PageError, Pages
+from .reports import search
 from .spotify import Spotify, SpotifyError
 from .voice import Sentences
 from .weather import Weather
@@ -20,7 +23,8 @@ def notify(hub: Hub, title: str, body: str = "", speak: bool = True) -> None:
                 speak=bool(speak), say=split.feed(f"{title}. {body} ") + split.flush())
 
 
-def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = None) -> MCPServer:
+def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = None,
+          reports: Path | None = None) -> MCPServer:
     mcp = MCPServer("moggr", instructions=(
         "Controls the user's desk: the phone deck on their desk (a small landscape screen with apps) and "
         "Spotify playback on their Mac. Use deck_open / deck_focus for anything shown on the deck."))
@@ -108,5 +112,15 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
             return f"error: {e}"
         tail = " — link sent to Telegram" if sent else (" — but the Telegram message failed" if notify else "")
         return f"published: {url} (unlisted, not private){tail}"
+
+    @mcp.tool()
+    async def search_reports(query: str) -> dict:
+        """Search the research reports you made for Devesh earlier (the ones sent to Telegram). Use it whenever he
+        asks what earlier research found or recommended. query: the key words, e.g. "split keyboard price".
+        Returns the best-matching reports in full. If matches is empty, all_reports lists every report's topic:
+        retry with words from a fitting topic, or tell him there's no past research on that."""
+        if reports is None:
+            return {"error": "report search isn't set up"}
+        return await asyncio.to_thread(search, reports, query)
 
     return mcp

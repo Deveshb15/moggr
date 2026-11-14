@@ -59,7 +59,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         pages = Pages(http, data / "pages", env["MOGGR_PAGES_PROJECT"], env["MOGGR_PAGES_URL"],
                       {k: env[k] for k in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID") if env.get(k)},
                       env.get("MOGGR_TELEGRAM_TO", ""), env.get("MOGGR_HERMES_BIN", "hermes"))
-    mcp_app = mcp_tools.build(spotify, weather, hub, pages).streamable_http_app(streamable_http_path="/", stateless_http=True,
+    reports = Path(env["MOGGR_HERMES_HOME"]) / "cron" / "output" if env.get("MOGGR_HERMES_HOME") else None
+    mcp_app = mcp_tools.build(spotify, weather, hub, pages, reports).streamable_http_app(streamable_http_path="/", stateless_http=True,
                                                            json_response=True)
     voice = voice or Voice(Path(env.get("MOGGR_MODELS", "models")), env.get("MOGGR_STT_MODEL", "small.en"))
     chat_lock = asyncio.Lock()

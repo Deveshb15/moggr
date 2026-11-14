@@ -139,6 +139,17 @@ class Sentences:
 WAKE_PHRASE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay|a|eh|he)\W+)?(?:h?[ae]y?)?(?:zoro|zorro|soro|sorro|sorrow|zero|zoral)\b\W*", re.I)
 
 
+# A question that trails off ("can you tell me", "what happened between India and Pakistan in the...") was cut by a
+# thinking pause, not finished: Zoro waits for the rest instead of answering half of it.
+# Only words that leave a sentence hanging: "where my phone is?" and "what's it about?" are complete questions.
+DANGLING = re.compile(r"(\.\.\.|…|\b(the|a|an|and|or|but|so|because|if|my|your|between|tell me|show me|give me)\W*)$",
+                      re.I)
+
+
+def unfinished(text: str) -> bool:
+    return bool(DANGLING.search(text.strip()))
+
+
 def strip_wake(text: str) -> str:
     return WAKE_PHRASE.sub("", text, count=1).strip()
 

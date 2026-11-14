@@ -11,6 +11,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -25,7 +26,7 @@ from .auth import COOKIE, Auth
 from .events import Hub
 from .pages import Pages, run_cmd
 from .spotify import TRACK, Spotify, SpotifyError, changed
-from .voice import CHUNK, Sentences, Voice, strip_wake, transcribe_cloud
+from .voice import CHUNK, Sentences, Voice, strip_wake, transcribe_cloud, unfinished
 from .weather import Weather
 
 log = logging.getLogger("moggr")
@@ -312,7 +313,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         return f"That's {name}. Playing it."
 
     async def voice_events(audio: bytes, follow_up: bool, turn: str = "-", ctype: str = "audio/webm",
-                           mode: str = ""):
+                           mode: str = "", prefix: str = ""):
         """NDJSON events for one voice turn: heard -> say* -> done, or end / error.
         An image body is the camera's "what's this" (no speech to hear); mode "song" is a recording to name.
         If the deck disconnects (you interrupted), the generator is closed: Hermes's stream and the lock are released."""
@@ -327,7 +328,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             log.info("voice turn=%s say=%d at=%dms chars=%d", turn, len(said), ms(), len(piece))
             return line(type="say", text=piece)
 
-        if len(audio) < 1000:  # an empty or cut-off recording: treat as silence
+        if len(audio) < 1000 and not prefix:  # an empty or cut-off recording: treat as silence
             yield line(type="end", no_speech=True)
             return
         image = f"data:{ctype};base64,{base64.b64encode(audio).decode()}" if ctype.startswith("image/") else None
@@ -346,9 +347,11 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                     return
                 try:
                     text = "What is this I'm showing you? Answer in one or two short spoken sentences." if image \
-                        else await hear(audio, turn, ctype)
+                        else await hear(audio, turn, ctype) if len(audio) >= 1000 else ""
                     if ctype.startswith("audio/wav"):  # the phone's own wake-turn recording starts with "Hey Zoro"
                         text = strip_wake(text)
+                    if prefix:  # the first half, said before a thinking pause
+                        text = f"{prefix} {text}".strip()
                 except Exception:
                     log.exception("transcription failed")
                     yield line(type="error", error="couldn't hear that")
@@ -357,6 +360,11 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                     log.info("voice turn=%s no speech", turn)
                     voice_log(turn, heard=text, lane="none", ms=ms())
                     yield line(type="end", no_speech=True)
+                    return
+                if not image and not prefix and unfinished(text):  # cut off mid-sentence: listen for the rest
+                    log.info("voice turn=%s unfinished at=%dms", turn, ms())
+                    voice_log(turn, heard=text, lane="more", ms=ms())
+                    yield line(type="more", text=text)
                     return
                 yield line(type="heard", text="What's this?" if image else text)
                 hint = ""
@@ -422,8 +430,11 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                     ack = router.ACKS[route[1]]
                     if ack:
                         yield say(ack)  # pre-synthesized: plays at once while Hermes works
-                hints = [h for h in (hint, VOICE_RULES, f'[The desk already said "{ack}" aloud. Start with the answer.]' if ack
-                                     else "") if h]
+                current = (f"[This needs current information. Today is {datetime.now(ZoneInfo('Asia/Kolkata')):%A %d %B %Y}. "
+                           "Search for today's or the most recent results (put the date in the query), use the newest "
+                           "result, and if it isn't from today, say its date.]") if ack and route[1] in ("news", "score", "search") else ""
+                hints = [h for h in (hint, VOICE_RULES, current,
+                                     f'[The desk already said "{ack}" aloud. Start with the answer.]' if ack else "") if h]
                 split, reply, first = Sentences(limit=2), "", None
                 try:
                     async for delta in converse(text, image, "\n".join(hints)):
@@ -540,7 +551,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             return JSONResponse({"error": "busy"}, 409)
         ctype = request.headers.get("content-type", "audio/webm")
         mode = request.headers.get("x-moggr-mode", "")
-        return StreamingResponse(voice_events(audio, follow_up, turn, ctype, mode), media_type="application/x-ndjson",
+        prefix = unquote(request.headers.get("x-moggr-prefix", ""))[:500]  # the start of a question cut by a pause
+        return StreamingResponse(voice_events(audio, follow_up, turn, ctype, mode, prefix), media_type="application/x-ndjson",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @app.post("/api/speak")

@@ -420,3 +420,12 @@ def test_the_cap_still_streams_the_first_sentence_at_once():
     assert s.feed("It's 32 degrees outside right now, quite warm. Humidity") == ["It's 32 degrees outside right now, quite warm."]
     assert s.feed(" is high. It may rain") == []  # the second sentence waits: a question may still come
     assert s.flush() == ["Humidity is high."] and s.more
+
+
+def test_unfinished_sentences_are_spotted():
+    from moggr.voice import unfinished
+    for t in ["can you tell me?", "what happened between India and Pakistan in the...", "play the", "remind me to call…"]:
+        assert unfinished(t), t
+    for t in ["what time is it?", "how are you?", "play Kesariya", "tell me a joke", "do you know where my phone is?",
+              "what's that movie about?", "who did you talk to?"]:
+        assert not unfinished(t), t

@@ -131,3 +131,25 @@ def test_a_long_hermes_answer_is_cut_with_a_pointer_to_the_screen(tmp_path):
     lines = voice(c)
     assert says(lines) == ["Checking your calendar.", "You have three meetings.", "Standup at 10.", "More on screen."]
     assert lines[-1]["reply"].endswith("Launch sync at 5.")  # the screen gets all of it
+
+
+def test_a_question_cut_by_a_pause_waits_for_the_rest(tmp_path):
+    c, calls = client(tmp_path, "HERMES score", heard="Can you tell me what happened between India, Pakistan in the...")
+    lines = voice(c)
+    assert lines == [{"type": "more", "text": "Can you tell me what happened between India, Pakistan in the..."}]
+    assert calls == []  # nothing answered half a question
+    c2, calls2 = client(tmp_path, "HERMES score", heard="under-19 final today?")
+    r = c2.post("/api/voice", content=b"o" * 2000, params={"follow_up": True},
+                headers={"Content-Type": "audio/webm", "X-Moggr-Prefix": "Can%20you%20tell%20me%20what%20happened%20between"})
+    heard = [json.loads(l) for l in r.text.splitlines() if l][0]
+    assert heard == {"type": "heard", "text": "Can you tell me what happened between under-19 final today?"}
+    r = c2.post("/api/voice", content=b"", params={"follow_up": True},  # nothing more came: answer the first half
+                headers={"Content-Type": "audio/webm", "X-Moggr-Prefix": "how%20tall%20is%20Everest"})
+    assert [json.loads(l) for l in r.text.splitlines() if l][0] == {"type": "heard", "text": "how tall is Everest"}
+
+
+def test_news_and_scores_ask_hermes_for_the_newest_dated_result(tmp_path):
+    c, calls = client(tmp_path, "x", heard="who won the under-19 match")
+    voice(c)
+    sent = calls[-1][1]["input"]
+    assert "Today is" in sent and "newest" in sent and "say its date" in sent

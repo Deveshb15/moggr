@@ -139,7 +139,7 @@ fun keywordLineOk(line: String, tokens: Set<String>): Boolean = line.isNotBlank(
  * past [runOnMs] is a question said in one breath with the wake word.
  */
 class TurnEndpointer(private val chunkMs: Int = 200, private val minLevel: Double = 131.0, private val startRatio: Double = 2.5,
-                     private val endSilenceMs: Int = 400, private val noSpeechMs: Int = 6000, private val maxMs: Int = 15000,
+                     private val endSilenceMs: Int = 600, private val noSpeechMs: Int = 6000, private val maxMs: Int = 15000,
                      private val chimeMs: Int = 400, private val runOnMs: Int = 1200) {
     var elapsed = 0
         private set
@@ -211,7 +211,7 @@ class WakeWordService : Service() {
             ctx.startService(Intent(ctx, WakeWordService::class.java).putExtra(EXTRA_CANCEL_TURN, true))
         }
         @Volatile private var listening = true
-        @Volatile private var busy = false // Zoro is talking or thinking: "stop Zoro" counts, a bare "Zoro" doesn't
+        @Volatile private var busy = false // Zoro is talking or thinking: "stop Zoro" counts, and wakes cut in
         @Volatile private var pausedAt = 0L
         @Volatile private var asleep = false // Sleep on the deck: the mic stays off, whatever `listening` says
 
@@ -423,11 +423,11 @@ class WakeWordService : Service() {
                 if (s >= OwnerWake.THRESHOLD) hit = "OWNER"
             }
             stats.decodeNs += System.nanoTime() - t
-            if (hit == "STOP_ZORO" || (hit == "ZORO" && busy)) {
-                // "stop Zoro" only means something while Zoro talks or thinks; a bare "Zoro" then is likely Zoro itself
-                if (hit == "STOP_ZORO" && busy) startActivity(Intent(this, HomeActivity::class.java).setAction(ACTION_STOP)
+            if (hit == "STOP_ZORO") {
+                // "stop Zoro" only means something while Zoro talks or thinks (the deck ignores it if Zoro said its name)
+                if (busy) startActivity(Intent(this, HomeActivity::class.java).setAction(ACTION_STOP)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                Log.i("moggr", "kws ${if (hit == "STOP_ZORO" && busy) "stop" else "skip"} kw=$hit busy=$busy peak=${peak.toInt()}")
+                Log.i("moggr", "kws ${if (busy) "stop" else "skip"} kw=$hit busy=$busy peak=${peak.toInt()}")
                 stats.segEnd(hit = true)
                 fresh(0); fresh(1); soundChunks = 0
                 continue

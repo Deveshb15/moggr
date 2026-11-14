@@ -84,10 +84,10 @@ test("voice activity: waits, ends after silence, cancels when nobody speaks, cap
   assert.equal(vadStep({ elapsed: 1000, heardSpeechAt: null, lastLoudAt: 0 }), "wait");
   assert.equal(vadStep({ elapsed: VAD.noSpeechTimeout, heardSpeechAt: null, lastLoudAt: 0 }), "cancel");
   assert.equal(vadStep({ elapsed: VAD.noSpeechTimeout, heardSpeechAt: null, lastLoudAt: 0, maxLevel: 0.1 }), "stop");
-  assert.equal(vadStep({ elapsed: 2800, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait");
+  assert.equal(vadStep({ elapsed: 3000, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait");
   assert.equal(vadStep({ elapsed: 3700, heardSpeechAt: 800, lastLoudAt: 2500 }), "stop");
-  assert.equal(vadStep({ elapsed: 2500 + 450, heardSpeechAt: 800, lastLoudAt: 2500 }), "stop"); // you stopped talking
-  assert.equal(vadStep({ elapsed: 2500 + 300, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait"); // a pause mid-sentence
+  assert.equal(vadStep({ elapsed: 2500 + 650, heardSpeechAt: 800, lastLoudAt: 2500 }), "stop"); // you stopped talking
+  assert.equal(vadStep({ elapsed: 2500 + 450, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait"); // a pause mid-sentence
   assert.equal(vadStep({ elapsed: VAD.maxLength, heardSpeechAt: 800, lastLoudAt: VAD.maxLength - 10 }), "stop");
   assert.ok(isLoud(0.1, 0.01) && !isLoud(0.003, 0.001) && !isLoud(0.045, 0.02));
 });
@@ -694,5 +694,46 @@ test("barge-in: Hey Zoro mid-answer starts the new question, a tap listens, stop
   } finally {
     globalThis.fetch = realFetch;
     globalThis.Audio = realAudio;
+  }
+});
+
+
+test("a question cut by a thinking pause: Zoro waits without a chime and sends both halves", async () => {
+  const { createVoice } = await import("./lib/voice.js");
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, o) => {
+    sent.push({ url, prefix: o.headers["X-Moggr-Prefix"], size: o.body.size });
+    return new Response(sent.length === 1 ? '{"type":"more","text":"can you tell me"}\n'
+      : '{"type":"done","reply":"Sure.","end":true}\n');
+  };
+  const wav = btoa("RIFF" + "x".repeat(2000));
+  const logs = [];
+  const v = createVoice({ post: async () => {}, onState: () => {}, log: (m) => logs.push(m),
+    native: { readTurn: () => wav, cancelTurn: () => {} } });
+  // a silent web mic: the follow-up hears nothing
+  const saved = { nav: globalThis.navigator, ctx: globalThis.AudioContext, rec: globalThis.MediaRecorder };
+  const track = { stop() {}, getSettings: () => ({}) };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices: { getUserMedia: async () =>
+    ({ getTracks: () => [track], getAudioTracks: () => [track] }) } } });
+  globalThis.AudioContext = class { createAnalyser() { return { fftSize: 1024, getFloatTimeDomainData() {} }; }
+    createMediaStreamSource() { return { connect() {} }; } close() {} };
+  globalThis.MediaRecorder = class { start() {} stop() { setTimeout(() => this.onstop?.(), 0); } };
+  try {
+    const talking = v.talk({ wakeAt: 5, nativeCapture: true });
+    await sleep(300);
+    v.turnAudio(5, "done");
+    await talking; // nothing more is said in the 4 s: the first half is answered on its own
+    assert.ok(logs.some((m) => m.includes("turn end turn=w5.0 reason=more")));
+    assert.equal(sent.length, 2);
+    assert.equal(decodeURIComponent(sent[1].prefix), "can you tell me");
+    assert.equal(sent[1].size, 0);
+    assert.ok(sent[1].url.includes("follow_up=true"));
+  } finally {
+    globalThis.fetch = realFetch;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: saved.nav });
+    globalThis.AudioContext = saved.ctx;
+    globalThis.MediaRecorder = saved.rec;
   }
 });

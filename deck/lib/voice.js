@@ -4,10 +4,11 @@
 
 /** Voice-activity rules, kept pure so they can be tested. All times in ms, levels as RMS (0..1). */
 // ponytail: minLevel and startRatio are first guesses for the unprocessed mic (MIC); set them from the logged levels.
-export const VAD = { strictFrames: 3, minLevel: 0.004, startRatio: 2.5, endSilence: 400, noSpeechTimeout: 6000,
+export const VAD = { strictFrames: 3, minLevel: 0.004, startRatio: 2.5, endSilence: 600, noSpeechTimeout: 6000,
   maxLength: 15000, floorWindowMs: 2000 };
 /** Follow-up window after Zoro answers: how long to wait for you to start talking again. */
 export const FOLLOW_UP_MS = 7000;
+export const CONTINUE_MS = 4000; // you paused mid-sentence: how long Zoro waits for the rest
 export const SONG_MS = 10000;   // "what's this song?": AudD needs ~10 s of the room
 export const LOOK_COUNT = 3;    // "what's this?": seconds of countdown before the photo
 /** Photo size for "what's this?": at most `max` px wide, never upscaled. */
@@ -395,16 +396,17 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
   /** One turn: listen, stream Zoro's answer and speak it sentence by sentence as it arrives.
    *  Returns { reply } to keep the conversation going, { end: caption } to finish it, or (voice barge-in
    *  only) { carry } with you already being recorded. */
-  async function turn({ followUp, carry, id, t0 = performance.now(), nativeAt = null, capture = null }) {
+  async function turn({ followUp, carry, id, t0 = performance.now(), nativeAt = null, capture = null, prefix = null }) {
     const marks = { start: 0 };
     const mark = (k) => (marks[k] ??= Math.round(performance.now() - t0));
     const done = (reason, out) => { mark("end"); log(`turn end turn=${id} reason=${reason} ${turnSummary(marks)}`); return out; };
-    set("listening", followUp ? { caption: "" } : {});
+    set("listening", prefix ? { caption: `${prefix}…` } : followUp ? { caption: "" } : {});
     const webRecord = async () => {
       const opened = carry ? null : openMic(); // opening takes ~0.4 s: do it during the chime so your first word isn't cut
       opened?.then((m) => { mark("mic"); log(`mic open turn=${id} dt=${marks.mic} ${m.settings}`); }, () => {}); // a refusal surfaces from record()
-      if (!carry) await beep(!followUp);
-      return record({ noSpeechTimeout: followUp ? FOLLOW_UP_MS : VAD.noSpeechTimeout, carry, strict: followUp, opened, mark });
+      if (!carry && !prefix) await beep(!followUp); // mid-sentence: no chime, just keep listening
+      return record({ noSpeechTimeout: prefix ? CONTINUE_MS : followUp ? FOLLOW_UP_MS : VAD.noSpeechTimeout, carry,
+        strict: followUp && !prefix, opened, mark });
     };
     let rec;
     if (capture) { // the last answer asked for a photo ("look") or the song in the room ("song")
@@ -419,8 +421,9 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
       if (n.fallback) log(`native turn=${id} unreadable: web mic`);
       rec = n.fallback ? await webRecord() : { ...n, mic: { close() {}, level: () => 0 }, floor: lastFloor ?? VAD.minLevel };
     } else rec = await webRecord();
-    const { blob, mic, floor, stats } = rec;
+    let { blob, mic, floor, stats } = rec;
     log(`vad end turn=${id} dt=${marks.eos} ${stats}`);
+    if (!blob && prefix) blob = new Blob([], { type: "audio/webm" }); // nothing more came: answer what was said
     if (!blob) { mic.close(); return done("no-speech", { end: followUp ? "" : "Didn't hear anything" }); }
     if (!capture) tick(); // "got it": the instant your question ends, long before the answer
     set("thinking", { heard: "" });
@@ -438,7 +441,8 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
     const reading = (async () => {
       mark("sent");
       const r = await fetch(`/api/voice?follow_up=${followUp}`, { method: "POST", body: blob, signal: ctrl.signal,
-        headers: { "Content-Type": blob.type || "audio/webm", "X-Moggr-Turn": id, ...(capture === "song" ? { "X-Moggr-Mode": "song" } : {}) } });
+        headers: { "Content-Type": blob.type || "audio/webm", "X-Moggr-Turn": id, ...(capture === "song" ? { "X-Moggr-Mode": "song" } : {}),
+          ...(prefix ? { "X-Moggr-Prefix": encodeURIComponent(prefix) } : {}) } });
       if (!r.ok) return (result = { type: "error", error: r.status === 409 ? "Zoro is still answering" : "Zoro didn't answer" });
       for await (const ev of ndjson(r.body)) {
         if (ev.type === "heard") { mark("heard"); set("thinking", { heard: (heard = ev.text) }); }
@@ -481,6 +485,7 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
     if (barge) mic.close();
     if (by === "tap") return done("tap", { reply: said || spoken }); // you cut in: Zoro stops and listens
     if (by === "stop" || by === "wake") return done(by, { end: said || spoken });
+    if (result.type === "more") return done("more", { more: result.text }); // you paused mid-sentence
     if (result.type === "end") return done("not-heard", { end: followUp ? "" : "Didn't catch that" });
     if (result.type !== "done") return done("error", { end: result.error || "Zoro didn't answer" });
     if (result.earcon) await beep(false);
@@ -553,10 +558,12 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
       set("listening");
       ducking = post("/api/duck").catch(() => {}); // music down for the whole conversation, without delaying the chime
       log(`turn start turn=${base}.0 src=${wakeAt ? "wake" : "tap"}` + (Object.keys(TUNE).length ? ` tune=${JSON.stringify(TUNE)}` : ""));
-      let followUp = false, carry = null, capture = null;
+      let followUp = false, carry = null, capture = null, prefix = null;
       for (let n = 0; ; n++) {
-        const t = await turn({ followUp, carry, capture, id: `${base}.${n}`, t0, nativeAt: nativeCapture && n === 0 ? wakeAt : null });
+        const t = await turn({ followUp, carry, capture, prefix, id: `${base}.${n}`, t0, nativeAt: nativeCapture && n === 0 ? wakeAt : null });
+        prefix = t.more ?? null; // cut off mid-sentence: the next turn records the rest and sends both
         t0 = performance.now(); // a follow-up is timed from when it starts listening
+        if (prefix) { followUp = true; continue; }
         if (t.end !== undefined) { caption = t.end || caption; break; } // silent follow-up keeps the last answer
         caption = t.reply ?? caption;
         carry = t.carry || null; // you talked over Zoro: keep that recording going, no chime

@@ -19,12 +19,12 @@ class TurnCaptureTest {
     fun speechThenQuietEndsAfterTheEndSilence() {
         val (s, at) = run(TurnEndpointer(), List(3) { quiet } + List(5) { loud } + List(10) { quiet })
         assertEquals("done", s)
-        assertEquals((3 + 5) * 200 + 400, at) // 400 ms after the last loud chunk
+        assertEquals((3 + 5) * 200 + 600, at) // 600 ms after the last loud chunk
     }
 
     @Test
     fun aShortPauseMidSentenceKeepsRecording() {
-        val (s, _) = run(TurnEndpointer(), List(4) { loud } + List(1) { quiet } + List(4) { loud })
+        val (s, _) = run(TurnEndpointer(), List(4) { loud } + List(2) { quiet } + List(4) { loud })
         assertEquals("wait", s)
     }
 
@@ -54,7 +54,7 @@ class TurnCaptureTest {
             List(5) { 220.0 }, floor = 203.0)
         assertEquals("done", s)
         assertEquals(1600, ep.speechAt)
-        assertEquals(2200 + 400, at)
+        assertEquals(2200 + 600, at)
     }
 
     @Test

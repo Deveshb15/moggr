@@ -1,5 +1,6 @@
 // One place that polls the server and holds shared state, so the dock and apps never double-poll.
 import { control as focusControl } from "./apps/focus.js";
+import { startPresence } from "./lib/presence.js";
 import { APP_NAMES } from "./lib/route.js";
 import { TUNE, createVoice } from "./lib/voice.js";
 
@@ -17,6 +18,7 @@ export const state = {
   notice: null,         // the latest desk notification on screen: { id, at, title, body, speak, say }
   asleep: false,        // Sleep: black screen, no wake word, no polling, until a tap wakes it
   battery: null,        // { level: 0..1, charging } from the WebView's battery API
+  cricket: null,        // India's live score line from the server's cricket watcher, e.g. "India 245/6 * v Australia"
   meeting: null,        // the next calendar event { title, start } (server's calendar watcher, once Google is connected)
 };
 const subs = new Set();
@@ -354,6 +356,8 @@ function connectEvents() {
       return runCommand(ev);
     } else if (ev.type === "notify") {
       return showNotice(ev);
+    } else if (ev.type === "cricket") {
+      state.cricket = ev.score || null;
     } else if (ev.type === "calendar.next") {
       state.meeting = ev.start ? { title: ev.title, start: ev.start } : null;
     } else if (ev.type === "spotify") {
@@ -362,6 +366,12 @@ function connectEvents() {
     } else return;
     emit();
   };
+}
+
+/** A notice made on the phone itself (no server event), shown and spoken like the server's. */
+export function localNotice(title, body = "") {
+  showNotice({ id: `local-${Date.now()}`, at: Math.round(Date.now() / 1000), title, body, speak: true,
+    say: [`${title}.`, ...(body ? [body] : [])] });
 }
 
 export function start() {
@@ -375,4 +385,7 @@ export function start() {
   });
   connectEvents();
   startBattery();
+  startPresence({ subscribe, log: vlog,
+    onAway: (away) => document.body.classList.toggle("away", away),
+    onNudge: () => localNotice("Time to stretch", "You've been at the desk for an hour and a half.") });
 }

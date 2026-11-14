@@ -173,3 +173,12 @@ def test_song_and_look_phrases():
         assert match(t) == ("look", None), t
     for t in ("what is that", "play a song", "what's the time"):
         assert match(t) not in (("song", None), ("look", None)), t
+
+
+def test_cricket_score_is_answered_from_the_live_feed():
+    for t in ("what's the score", "Hey Zoro, what's the cricket score?", "is India playing today", "how's India doing"):
+        assert match(t) == ("score", None), t
+    run = lambda state: asyncio.run(intents.run(("score", None), spotify=None, weather=None, publish=None,
+                                                follow_up=False, cricket=state))["say"]
+    assert run({"score": "India 245/6 * v Australia"}) == "India 245 for 6 versus Australia."
+    assert run({}) == "India isn't playing right now."

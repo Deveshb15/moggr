@@ -284,6 +284,81 @@ sequenceDiagram
 
 **Verification:** `/health` is ok, the app has camera permission, and the live checks pass.
 
+### U8. Sitting-down detection (charging only)
+
+**Goal:** Dim the screen when Devesh is away and nudge after 90 minutes of sitting, without draining the battery.
+
+**Requirements:** backlog #21
+
+**Dependencies:** U4 (camera permission)
+
+**Files:**
+- Create: `deck/lib/presence.js`
+- Modify: `deck/app.js`, `deck/lib/voice.js`, `deck/style.css`
+- Test: `deck/app.test.mjs`
+
+**Approach:**
+- Runs only while the phone is charging, the deck is visible and awake, and Zoro is idle. It stops the camera at once otherwise; the "what's this" photo pauses it.
+- Takes a 32×24 grey frame about once a second from a low-resolution front-camera stream. Motion is the mean pixel change against the last frame. No frames leave the phone.
+- 5 minutes without motion dims the screen, and motion undims it. 90 minutes of presence without a 5-minute break gives one spoken "time to stretch" notice.
+- The logic is pure functions with tests. The camera wrapper is thin.
+
+**Test scenarios:**
+- Identical frames score 0 and a changed frame scores above the threshold.
+- The step goes away after 5 minutes of stillness, comes back on motion, and nudges once at 90 minutes, then resets after a break.
+
+### U9. Live cricket
+
+**Goal:** India matches on the desk without a key.
+
+**Requirements:** backlog #16
+
+**Files:**
+- Create: `server/moggr/cricket.py`
+- Modify: `server/moggr/app.py`, `server/moggr/intents.py`, `deck/store.js`, `deck/apps/home.js`
+- Test: `server/tests/test_cricket.py`, `server/tests/test_intents.py`
+
+**Approach:**
+- Poll the Cricinfo live-scores RSS every 2 minutes, keeping the first item that mentions India.
+- Publish `cricket` (score line, or none) to the deck, where Home shows it.
+- When either side's wickets go up, say "Wicket. <score>".
+- "What's the score" answers in the fast lane.
+
+**Test scenarios:**
+- RSS with an India match gives its title.
+- "No Match in progress" gives none.
+- A wickets increase triggers one spoken notice, and the same score doesn't repeat it.
+- A fetch error keeps the last state.
+- The score phrases match.
+
+### U10. Dev alerts (public repos, no token on the droplet)
+
+**Goal:** Telegram tells Devesh when a GitHub Actions run fails on his public repos.
+
+**Requirements:** backlog #14
+
+**Files:**
+- Create: `deploy/hermes/scripts/ci_failures.py`
+
+**Approach:**
+- A `--no-agent` hourly cron script. It uses the unauthenticated GitHub API (60 calls an hour, about 11 per run) to check repos pushed in the last 7 days.
+- New failures since the last run become "repo: workflow on branch, link". It stays silent otherwise.
+- Private repos need a token, which stays on Devesh's list.
+
+**Test expectation:** none. It's checked by one live run.
+
+### U11. Hinglish speech check
+
+**Goal:** Find out whether the current speech-to-text understands Hinglish.
+
+**Requirements:** backlog #28
+
+**Approach:**
+- Synthesise two Hinglish sentences with a Hindi system voice, then send them through the server's own speech-to-text path on the droplet.
+- Record the result in the README. Change the speech setup only if the result is unusable.
+
+**Test expectation:** none. This is a measurement.
+
 ---
 
 ## Risks & Dependencies

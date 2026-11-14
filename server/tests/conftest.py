@@ -14,7 +14,7 @@ SECRET = "x" * 40
 def env(tmp_path):
     return {"MOGGR_SECRET": SECRET, "MOGGR_DATA": str(tmp_path), "MOGGR_MCP_TOKEN": "mcp-token-123456",
             "HERMES_KEY": "hk", "SPOTIFY_CLIENT_ID": "cid", "SPOTIFY_CLIENT_SECRET": "cs",
-            "SPOTIFY_REDIRECT_URI": "https://x/spotify/callback"}
+            "SPOTIFY_REDIRECT_URI": "https://x/spotify/callback", "MOGGR_CRICKET": "0"}  # no live feed in tests
 
 
 @pytest.fixture

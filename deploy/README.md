@@ -176,4 +176,14 @@ Breakdown after the fix (Home, 1 min each): about 12 mA for the wake word (284 �
    - IT's OK, for meeting titles and links
    - say a Hinglish sentence to Zoro, to test speech recognition
 
-Not built: presence detection (an always-on camera vs the phone's battery and heat), the photo-frame face (low value), and ringing the phone (your call).
+### Added after the first pass (U8 to U11)
+- **Live cricket**: `cricket.watch` reads the Cricinfo live-scores RSS (`https://static.cricinfo.com/rss/livescores.xml`, keyless; ESPNcricinfo's site blocks the droplet) every 2 minutes. An India match shows on Home, each wicket is spoken ("Wicket. India 120 for 4 …"), and "what's the score" answers in the fast lane. `MOGGR_CRICKET=0` turns it off (tests do).
+- **Sitting-down detection** (`deck/lib/presence.js`):
+  - Runs only while the phone is charging, awake, on screen and Zoro is idle. Android's green camera dot shows while it runs.
+  - Takes a 32x24 grey frame about once a second, and no frame leaves the phone.
+  - 5 minutes with no motion dims the screen (`body.away`), and motion brings it back.
+  - 90 minutes at the desk without a 5-minute break gives one spoken "Time to stretch".
+- **CI failures**: the `scripts/ci_failures.py` cron job runs hourly from 09:00 to 23:00 IST with `--no-agent`. It uses the unauthenticated GitHub API for public repos pushed in the last 7 days, the first run only records, and it stays silent unless a run newly failed. Private repos need a token.
+- **Hinglish**: `gpt-transcribe` with `languages=[en]` transcribed two Hinglish test sentences correctly, but in Devanagari ("Zoro, कल सुबह नौ बजे … रिमाइंडर सेट कर दो"). Hermes understands that, but the desk voice can't read Devanagari, so `SOUL.md` now says to answer Hinglish in Latin letters (backup `SOUL.md.bak-hinglish`). Fast-lane commands stay English-only.
+
+Not built: the photo-frame face (you said to stop adding), ringing the phone (your call), and Kite, Swiggy, wearable and smart home (they need your accounts or hardware).

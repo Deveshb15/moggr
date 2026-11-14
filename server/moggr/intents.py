@@ -68,8 +68,11 @@ def normalize(text: str) -> str:
 
 def match(text: str) -> tuple | None:
     """Return (kind, arg) for a clear command, else None. Kinds: end, pause, resume, next, previous,
-    volume, louder, quieter, play, open, focus, weather, time, battery, song, look."""
+    volume, louder, quieter, play, open, focus, weather, time, battery, song, look, score."""
     t = normalize(text)
+    if re.fullmatch(r"(what'?s|what is) (the )?(cricket |india'?s |india )?score( now)?|(cricket|match) score|how'?s india doing"
+                    r"|(is there|any) (an )?india match( today| on)?|is india playing( today)?", t):
+        return ("score", None)
     if re.fullmatch(_SONG, t):
         return ("song", None)
     if re.fullmatch(_LOOK, t):  # before the compound check: "see this and tell me what it is" is one ask
@@ -132,7 +135,8 @@ def spoken_time(place: str, now: datetime | None = None) -> str:
     return f"It's {clock}." if place == "here" else f"It's {clock} in {place.title()}."
 
 
-async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, battery: dict | None = None) -> dict:
+async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, battery: dict | None = None,
+              cricket: dict | None = None) -> dict:
     """Carry out a matched command. Returns {"say": text?, "earcon": bool?, "end": bool}:
     commands end the conversation (a chime, or a short spoken confirmation); questions keep it open."""
     from .spotify import SpotifyError
@@ -175,6 +179,10 @@ async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, batt
                            f"High of {city['hi']}, low of {city['lo']}."
                            + (f" Air quality is {city['aqi_label'].lower()}, {city['aqi']}." if "aqi" in city else ""),
                     "end": False}
+        if kind == "score":
+            from .cricket import spoken
+            score = (cricket or {}).get("score")
+            return {"say": f"{spoken(score)}." if score else "India isn't playing right now.", "end": False}
         if kind == "song":
             try:
                 now = await spotify.now_playing()

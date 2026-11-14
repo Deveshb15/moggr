@@ -29,6 +29,7 @@ export function mount(el) {
   const wx = h("div", { className: "home-wx" }, wxIco, wxText);
   const batt = h("div", { className: "eyebrow home-batt" });
   const meeting = h("div", { className: "eyebrow home-meeting" });
+  const score = h("div", { className: "eyebrow home-score" }); // India's live match, only while one is on
   // Now playing: a glass card while there's a song (playing or paused); a big matted cover card while it plays.
   const art = h("img", { alt: "" });
   const title = h("div", { className: "np-title" });
@@ -48,7 +49,7 @@ export function mount(el) {
     h("div", { className: "home-left" },
       h("div", { className: "home-top" }, day, wx),
       h("a", { href: "#/clock", ariaLabel: "Open Clock" }, time),
-      meeting, batt),
+      score, meeting, batt),
     h("div", { className: "home-right" }, card, tiles));
   el.append(root);
 
@@ -73,6 +74,7 @@ export function mount(el) {
     put(subs.music, view.state === "connect" ? "Connect Spotify" : np?.title ? (np.is_playing ? "Playing" : "Paused")
       : n ? `${n} playlist${n > 1 ? "s" : ""}` : "Spotify");
     put(batt, s.battery ? batteryLabel(s.battery) : "");
+    put(score, s.cricket ? s.cricket.replace(" *", "*") : "");
     batt.classList.toggle("low", !!s.battery && !s.battery.charging && s.battery.level <= 0.2);
   };
   const off = subscribe(render);

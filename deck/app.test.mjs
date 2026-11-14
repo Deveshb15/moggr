@@ -557,3 +557,21 @@ test("Home's next-meeting line counts down, then shows the time when it's over a
   assert.equal(meetingLabel({ title: "Busy", start: "2026-11-14T08:59:00Z" }, now), "Now · Busy");
   assert.equal(meetingLabel({ title: "1:1", start: "2026-11-14T10:30:00Z" }, now, "Asia/Kolkata"), "4:00 PM · 1:1");
 });
+
+test("sitting-down detection: motion score, away after 5 min of stillness, one stretch nudge after 90 min", async () => {
+  const { motionScore, presenceStep, PRESENCE } = await import("./lib/presence.js");
+  const a = new Uint8Array([10, 10, 10, 10]), b = new Uint8Array([10, 30, 10, 30]);
+  assert.equal(motionScore(a, a), 0);
+  assert.equal(motionScore(a, b), 10);
+  assert.equal(motionScore(null, a), 0);
+  const min = 60_000;
+  let p = { lastMotion: 0, since: 0, nudged: false }, r;
+  r = presenceStep(p, false, 4 * min); assert.equal(r.away, false);
+  r = presenceStep(r.p, false, 5 * min); assert.equal(r.away, true);
+  r = presenceStep(r.p, true, 6 * min); assert.equal(r.away, false); // back: a new sitting starts
+  let nudges = 0;
+  for (let t = 6 * min; t <= 6 * min + PRESENCE.nudgeMs + 10 * min; t += min) { r = presenceStep(r.p, true, t); nudges += r.nudge; }
+  assert.equal(nudges, 1);
+  r = presenceStep(r.p, false, 200 * min); assert.equal(r.away, true);
+  assert.equal(r.p.nudged, false); // a break resets it
+});

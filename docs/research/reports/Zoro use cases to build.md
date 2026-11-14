@@ -47,11 +47,11 @@ The open risks are ones the owner can check in minutes rather than research furt
 ## Build backlog, quick wins first
 
 **Status (2026-11-14):**
-- **Built and live:** 2, 5, 9, 10, 11, 12, 13, 17, 18, 19, 22, 26.
+- **Built and live:** 2, 5, 9, 10, 11, 12, 13, 14 (public repos), 16, 17, 18, 19, 21, 22, 26, 28 (test plus a reply rule).
 - **Built, waiting on Google sign-in:** 6, 7, 20.
 - **Already shipped:** 3.
-- **Blocked on Devesh:** 8, 14, 16, 23, 24, 25, 28, 29, 31.
-- **Not built:** 1, 15 (phone ringing), 21 (battery), 27 (low value).
+- **Blocked on Devesh:** 8, 23, 24, 25, 29, 31.
+- **Not built:** 1, 15 (phone ringing), 27 (stopped adding).
 - **Removed:** 4 and 30.
 
 See `deploy/README.md`, section "Use-case backlog".

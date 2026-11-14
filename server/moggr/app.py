@@ -31,6 +31,7 @@ log = logging.getLogger("moggr")
 # play the moment they're said instead of after a TTS wait.
 ACKS = ("On it, I'll send it to you on Telegram.", "On it, give me a minute.", "I couldn't start that.",
         "That's already running.", "Cancelled.", "Done.")
+ASIDE_MAX = 12  # desk-only exchanges kept for Hermes's next turn
 MAX_AUDIO = 2_000_000  # bytes; about 2 minutes of opus, far more than one request needs
 
 
@@ -68,6 +69,13 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     voice = voice or Voice(Path(env.get("MOGGR_MODELS", "models")), env.get("MOGGR_STT_MODEL", "small.en"))
     chat_lock = asyncio.Lock()
     session = hermes.Session()
+    # Turns the desk answers itself (fast lane, song ID) never reach Hermes. They're kept here and handed to Hermes
+    # with the next question, so "play the song you just found" works. Server memory only; ASIDE_MAX newest.
+    aside: list[str] = []
+
+    def remember(said: str, answered: str):
+        aside.append(f"Devesh: {said} | Desk: {answered}")
+        del aside[:-ASIDE_MAX]
     tasks: set[asyncio.Task] = set()
     early: dict[str, tuple[float, asyncio.Future]] = {}  # text -> its synthesis, started when the "say" went out
     ack_pieces = {p for a in ACKS for p in (lambda s: s.feed(a + " ") + s.flush())(Sentences())}  # as a reply's opener
@@ -135,9 +143,15 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         try:
             # Hermes has no clock of its own; the desk's local time makes "in 20 minutes" or "what day is it" work.
             stamp = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%a %d %b %Y, %-I:%M %p IST")
+            sent = list(aside)
+            earlier = ("[Earlier on the desk, answered without you; treat it as part of this conversation:\n"
+                       + "\n".join(sent) + "]\n") if sent else ""
             async for delta in hermes.stream_reply(http, env.get("HERMES_URL", "http://127.0.0.1:8642"),
-                                                   env["HERMES_KEY"], f"[Desk time: {stamp}] {text}",
+                                                   env["HERMES_KEY"], f"{earlier}[Desk time: {stamp}] {text}",
                                                    session.current(), image):
+                if sent:  # Hermes has it now (in its session history); don't send it again
+                    del aside[:len(sent)]
+                    sent = []
                 reply += delta
                 hub.publish("transcript.delta", delta=delta)
                 yield delta
@@ -159,6 +173,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             log.exception("fast-lane %s failed", intent[0])
             res = {"say": "That didn't work.", "end": True}
         hub.publish("transcript.done", text=res.get("say") or "Done.")
+        if intent[0] != "end":
+            remember(text, res.get("say") or f"done ({intent[0]})")
         return res
 
     async def warm_openai():
@@ -249,11 +265,13 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                 if mode == "song":
                     hub.publish("transcript.user", text="(what's this song?)")
                     reply = await name_song(audio, ctype)
+                    log.info("voice turn=%s song=%dms", turn, ms())
                     hub.publish("transcript.done", text=reply)
+                    remember("What's this song? (the desk listened to the room)", reply)
                     split = Sentences()
                     for piece in split.feed(reply + " ") + split.flush():
                         yield say(piece)
-                    yield line(type="done", reply=reply, end=True)
+                    yield line(type="done", reply=reply, end=False)  # stay listening: "play it", "add it to likes"
                     return
                 try:
                     text = "What is this I'm showing you? Answer in one or two short spoken sentences." if image \

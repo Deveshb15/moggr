@@ -317,7 +317,7 @@ def test_song_recording_is_named_and_played(make_client):
     c.app.state.spotify.play = play
     _, lines = turn(c, headers={"X-Moggr-Mode": "song"})
     assert [ln["text"] for ln in lines if ln["type"] == "say"] == ["That's Kesariya by Arijit Singh.", "Playing it."]
-    assert lines[-1]["end"] is True and played == ["spotify:track:abc"]
+    assert lines[-1]["end"] is False and played == ["spotify:track:abc"]  # stays open for "add it to my likes"
 
 
 def test_unrecognised_or_failed_song_says_so(make_client):
@@ -325,3 +325,21 @@ def test_unrecognised_or_failed_song_says_so(make_client):
     assert turn(c, headers={"X-Moggr-Mode": "song"})[1][-1]["reply"] == "I couldn't tell what song that is."
     c = make_client(lambda req: httpx.Response(200, json={"status": "error", "error": {"error_message": "limit"}}))
     assert turn(c, headers={"X-Moggr-Mode": "song"})[1][-1]["reply"] == "I couldn't check that song right now."
+
+
+def test_desk_only_answers_reach_hermes_with_the_next_question(make_client):
+    calls = []
+
+    def handler(req):
+        if str(req.url).startswith("https://api.audd.io"):
+            return httpx.Response(200, json={"status": "success", "result": {"title": "Kesariya", "artist": "Arijit Singh"}})
+        return hermes_ok(calls, reply="Playing it.")(req)
+    voice = FakeVoice(heard="What's the weather?")
+    c = make_client(handler, voice=voice)
+    turn(c, headers={"X-Moggr-Mode": "song"})
+    voice.heard = "Play the song you just found"
+    turn(c)
+    sent = json.loads(calls[0].content)["input"]
+    assert "Earlier on the desk" in sent and "That's Kesariya by Arijit Singh." in sent and sent.endswith("Play the song you just found")
+    turn(c)  # already handed over: not repeated
+    assert "Earlier on the desk" not in json.loads(calls[1].content)["input"]

@@ -114,6 +114,9 @@ def match(text: str) -> tuple | None:
         return ("time", place) if place in ZONES else None
     if m := re.fullmatch(r"(play|put on|play me|queue up) (some |the |a |my )?(.+?)( on spotify)?", t):
         q = m[3]
+        if re.search(r"\byou (just )?(found|identified|named|heard|told|said|played|mentioned)\b|\b(previous|earlier|again|same)\b"
+                     r"|\bthat (song|track|one)\b|\b(last|other) (song|track|one)\b", q):
+            return None  # refers back to the conversation: Hermes knows what "that song" was, a Spotify search doesn't
         if q in ("music", "spotify", "it", "something", "anything", "a song", "songs"):
             return ("resume", None) if q in ("music", "spotify", "it") else None
         return ("play", q)

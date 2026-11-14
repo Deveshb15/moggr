@@ -19,7 +19,7 @@ agent:
 # Desk voice speed (2026-11-10): the API server gets only what the desk needs, and with that few tools
 # tool_search only adds a round trip. Together: ~33.7k -> ~8-10k input tokens per call.
 platform_toolsets:
-  api_server: [web, cronjob, memory, todo, delegation]   # + moggr MCP tools (deck_*, desk_weather, notify_deck, spotify_*); delegation = Sonnet sub-agents
+  api_server: [web, cronjob, memory, todo, delegation, session_search]   # session_search: recall earlier desk talks; + moggr MCP tools (deck_*, desk_weather, notify_deck, spotify_*); delegation = Sonnet sub-agents
   cron: [web, delegation, memory, todo]                # unattended jobs (research, reminders): no browser, no terminal; cron adds the moggr MCP by default
 tools:
   tool_search:

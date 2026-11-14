@@ -182,3 +182,11 @@ def test_cricket_score_is_answered_from_the_live_feed():
                                                 follow_up=False, cricket=state))["say"]
     assert run({"score": "India 245/6 * v Australia"}) == "India 245 for 6 versus Australia."
     assert run({}) == "India isn't playing right now."
+
+
+def test_play_requests_that_refer_back_go_to_hermes():
+    for t in ("play the song you just found", "play the previous song that you found", "play that song again",
+              "play the same one"):
+        assert match(t) is None, t
+    assert match("play Shape of You") == ("play", "Shape of You".lower())
+    assert match("play last christmas") == ("play", "last christmas")

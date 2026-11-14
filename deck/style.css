@@ -118,11 +118,12 @@ img { display: block; }
 .home { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; }
 .home-left { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
 .home-top { display: flex; flex-direction: column; gap: 6px; }
+.home-left > a { margin-block: auto; } /* the clock sits centred between the top lines and the bottom ones */
 .home-wx { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 750; letter-spacing: -0.01em; }
 .home-wx-icon { color: var(--ink); } .home-wx-icon svg { width: 26px; height: 26px; }
 .home-batt.low { color: var(--text); } /* under 20% and not charging */
-.home-time { font-size: 160px; letter-spacing: -0.02em; margin-left: -4px; }
-.flex .home-time { font-size: 292px; }
+.home-time { font-size: 160px; letter-spacing: 0.02em; margin-left: -4px; } /* digits of this heavy, narrow font touch below 0 */
+.flex .home-time { font-size: 266px; } /* widest at 0.02em spacing that still fits its column (462 px) */
 .home-right { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .np { display: flex; align-items: center; gap: 6px; padding: 12px 8px 12px 16px; border-radius: 20px; flex: none; } /* same corners as the tiles below */
 .np-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }

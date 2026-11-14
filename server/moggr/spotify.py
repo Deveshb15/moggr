@@ -17,6 +17,13 @@ LIBRARY_SCOPES = {"user-library-read", "user-library-modify"}
 ACTIONS = {"play", "pause", "toggle", "next", "previous", "volume", "shuffle", "seek", "repeat", "transfer"}
 REPEAT = {"off", "context", "track"}
 TRACK = re.compile(r"spotify:track:[A-Za-z0-9]+")
+_LINK = re.compile(r"(?:spotify:|https?://open\.spotify\.com/(?:intl-[a-z-]+/)?)(track|album|playlist|artist)[:/]([A-Za-z0-9]{10,40})")
+
+
+def link_uri(link: str) -> str | None:
+    """A Spotify URI from a spotify: URI or an open.spotify.com link (with or without ?si=…); None otherwise."""
+    m = _LINK.match(link.strip())
+    return f"spotify:{m[1]}:{m[2]}" if m else None
 KINDS = {"track", "playlist", "album", "artist"}
 
 
@@ -73,6 +80,7 @@ class Spotify:
         self._last_device: str | None = None  # the device last seen playing, so play goes back there
         self._no_device: tuple[float, bool] = (0.0, False)  # cached "no device at all" check while idle
         self._contexts: dict[str, tuple[float, str, list[dict], bool]] = {}  # uri -> (at, name, rows, complete)
+        self.mac = None  # MacLink: while the Mac helper is online, playback goes there, not to the Web API
 
     # ---- auth ---------------------------------------------------------------
     @property
@@ -148,7 +156,12 @@ class Spotify:
         return r
 
     # ---- playback -----------------------------------------------------------
+    def _on_mac(self) -> bool:
+        return self.mac is not None and self.mac.online()
+
     async def now_playing(self) -> dict | None:
+        if self._on_mac():
+            return self.mac.now_playing()
         r = await self.api("GET", "/me/player")
         if r.status_code == 204 or not r.content:
             return None
@@ -205,6 +218,12 @@ class Spotify:
 
     async def play(self, uri: str | None = None, offset: str | None = None) -> None:
         """`offset`: a song inside the `uri` album/playlist to start from, so the rest of it plays after."""
+        if self._on_mac():  # the Mac's Spotify app plays it (and opens first if it's closed)
+            if uri:
+                self.mac.send("play_uri", uri=offset or uri, **({"context": uri} if offset else {}))
+            else:
+                self.mac.send("play")
+            return
         dev = await self.target_device()
         if not dev["is_active"]:
             await self.api("PUT", "/me/player", json={"device_ids": [dev["id"]], "play": False})
@@ -220,6 +239,16 @@ class Spotify:
             raise SpotifyError(f"Unknown action {action!r}")
         if action == "play":
             return await self.play()
+        if self._on_mac() and action in ("pause", "toggle", "next", "previous", "volume", "seek", "shuffle", "repeat"):
+            if action == "volume":
+                return self.mac.send("volume", value=max(0, min(100, int(value or 0))))
+            if action == "seek":
+                return self.mac.send("seek", value=max(0, int(value or 0)) // 1000)  # ms here, seconds on the Mac
+            if action == "shuffle":
+                return self.mac.send("shuffle", value=bool(value))
+            if action == "repeat":
+                return self.mac.send("repeat", value=value not in (None, "off"))  # Spotify's Mac app: on or off
+            return self.mac.send(action)
         if action == "toggle":
             np = await self.now_playing()
             return await self.control("pause" if np and np["is_playing"] else "play")

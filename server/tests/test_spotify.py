@@ -483,7 +483,7 @@ def test_the_server_pushes_spotify_changes_only_while_a_deck_watches(make_client
     hub.publish = lambda type, **d: published.append((type, d))
 
     async def run(seconds):
-        task = asyncio.create_task(app.state.spotify_push(every=0.01, idle_after=60))
+        task = asyncio.create_task(app.state.spotify_push(every=0.01, idle_after=60, playing_every=0.01))
         await asyncio.sleep(seconds)
         task.cancel()
 
@@ -505,3 +505,12 @@ def test_asking_for_spotify_marks_the_deck_as_watching(make_client):
     before = c.app.state.watched["at"]
     c.get("/api/spotify")
     assert c.app.state.watched["at"] > before
+
+
+def test_spotify_links_become_uris():
+    from moggr.spotify import link_uri
+    assert link_uri("https://open.spotify.com/track/5B9qVIyjqeWkeOAp2tJgqL?si=abc") == "spotify:track:5B9qVIyjqeWkeOAp2tJgqL"
+    assert link_uri("https://open.spotify.com/intl-en/album/4Ui2Rz7qTo7Ug9l9GsIpdG") == "spotify:album:4Ui2Rz7qTo7Ug9l9GsIpdG"
+    assert link_uri("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M") == "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"
+    assert link_uri("https://evil.example/track/5B9qVIyjqeWkeOAp2tJgqL") is None
+    assert link_uri("kesariya") is None

@@ -9,9 +9,9 @@ import * as world from "./apps/world.js";
 import * as zoro from "./apps/zoro.js";
 import { h, html, icons } from "./lib/icons.js";
 import { backAction, routeFromHash } from "./lib/route.js";
-import { faceFromPixels, resolveFace, tokens } from "./lib/faces.js";
+import { faceFromHex, faceFromPixels, resolveFace, tokens } from "./lib/faces.js";
 import { hhmm } from "./lib/time.js";
-import { dismissNotice, native, setAsleep, start, state, subscribe, voice } from "./store.js";
+import { artMode, dismissNotice, native, setAsleep, start, state, subscribe, voice } from "./store.js";
 
 const APPS = { home, music, clock, zoro, weather, world, focus, apps, launcher };
 const view = document.getElementById("view");
@@ -57,9 +57,13 @@ function readCover(url) {
 let faceKey = "";
 const themeMeta = document.querySelector('meta[name="theme-color"]');
 function paintFace() {
-  const np = state.spotify?.now;
-  if (np?.art) readCover(np.art);
-  const { key, face } = resolveFace({ route, playing: !!np?.is_playing, coverFace: np?.art ? covers.get(np.art) : null });
+  const np = state.spotify?.now, mode = artMode(np);
+  if (mode === "art") readCover(np.art);
+  const coverFace = mode === "brand" ? faceFromHex(np.brand.hex) : mode === "art" ? covers.get(np.art) : null; // Netflix: its red
+  // Home follows the media only while it plays; Music is the media's own screen, so its colour holds while paused too
+  // (the art and the face must never clash).
+  const showing = !!np?.is_playing || (route === "music" && !!np?.title);
+  const { key, face } = resolveFace({ route, playing: showing, coverFace });
   if (key === faceKey) return; // writing the same properties again would still restyle the whole page
   faceKey = key;
   for (const [k, v] of Object.entries(tokens(face))) document.body.style.setProperty(k, v);
@@ -74,6 +78,7 @@ window.moggr = {
   // nativeCapture: the phone is already recording the question (an older launcher leaves it out: web mic)
   wake: (wakeAt, nativeCapture) => { setAsleep(false); voice.talk({ wakeAt, nativeCapture: !!nativeCapture }); },
   turnAudio: (at, outcome) => voice.turnAudio(at, outcome),
+  stop: () => voice.stop(), // "stop Zoro" said while Zoro talks or thinks
 };
 
 // ---------- dock ----------
@@ -113,7 +118,7 @@ function renderPins() {
 }
 
 subscribe((s) => {
-  const art = s.spotify?.now?.art;
+  const art = artMode(s.spotify?.now) === "art" ? s.spotify.now.art : null; // a browser's own icon isn't the song's art
   if (art) { if (dockArt.src !== art) dockArt.src = art; } else dockArt.removeAttribute("src");
   nowBtn.classList.toggle("playing", !!s.spotify?.now?.is_playing);
   const v = s.voice.state;

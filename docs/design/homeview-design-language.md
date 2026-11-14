@@ -17,7 +17,7 @@ own tones and giant compressed numerals as the hero. Plan: `docs/plans/2026-11-1
 
 | HomeView | moggr |
 |---|---|
-| A face per moment | `deck/lib/faces.js` holds 17 faces in five families picked by time of day: Paper (5–9), Brights (9–13), Duo (13–17), Jewel (17–21) and a dim "moonlight" night (21–5). The face within a family changes daily. |
+| A face per moment | `deck/lib/faces.js` holds 17 faces (Devesh chose them on 2026-11-14) in five families picked by time of day: Paper (9–11), Brights (11–13), Duo (13–17), Evening brights and papers (17–21) and a dim warm "candle" night (21–9). The face within a family changes daily. |
 | Tone-on-tone ink | Each face has `face`, `ink` (numerals) and an optional `text` (labels). `tokens()` derives `--soft`, the glass (`--tile`, `--press`, `--ring`), `--line`, the floating surface (`--deep`, `--on-deep`) and the art mount (`--matte`). |
 | SF Compressed | Roboto Flex at width 25 and weight 760 (`.num`). Weather and Focus use thinner, wider cuts of the same font. Inter covers the rest of the UI. |
 | Media face | While a song plays, Home and Music take the cover's colour: 24×24 canvas, dominant vivid hue, contrast-fixed. The cover is never recoloured; it gets a mount. |
@@ -29,7 +29,7 @@ own tones and giant compressed numerals as the hero. Plan: `docs/plans/2026-11-1
 2. **Colours come only from tokens.** The stylesheet may read only the custom properties `tokens()` sets, and a test enforces this. CSS never mixes colours itself, so the device WebView doesn't need `color-mix()`.
 3. **Nothing loops when idle.** The eyes animate only while listening, thinking or speaking, and blink once on an event (waking, the end of a turn); a test guards this. Face changes fade once, and never on the first paint.
 4. **No blurs.** The blurred album-art backdrops are gone. Floating layers use the solid `--deep` tone.
-5. **Night beats everything.** From 21:00 the deck shows the dim "moonlight" face and ignores cover colours.
+5. **Sleep beats everything.** The "candle" night face shows from 21:00 to 09:00. Cover colours still take over while music plays until 03:00, because Devesh works until then. From 03:00 to 09:00 the deck ignores cover colours and reads nothing aloud.
 6. **Fallback type fits.** Giant numeral sizes grow only when Roboto Flex has loaded (`html.flex`). A fallback font gets sizes that still fit.
 
 ## The finish (lessons from studying HomeView close-ups, Nov 14)

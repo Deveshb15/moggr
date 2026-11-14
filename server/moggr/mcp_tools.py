@@ -11,7 +11,7 @@ from . import notes as notebook
 from .events import Hub
 from .pages import PageError, Pages
 from .reports import search
-from .spotify import Spotify, SpotifyError
+from .spotify import Spotify, SpotifyError, link_uri
 from .voice import Sentences
 from .weather import Weather
 
@@ -94,11 +94,26 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
     @mcp.tool()
     async def spotify_search_play(query: str, kind: str = "playlist") -> str:
         """Search Spotify and start playing the best match on the user's Mac.
-        kind: playlist (default, good for moods/genres like 'lo-fi focus'), track, album, artist."""
+        kind: playlist (default, good for moods/genres like 'lo-fi focus'), track, album, artist.
+        If this says Spotify is busy or rate limited, find the item's open.spotify.com link with web search
+        (e.g. "<song> <artist> site:open.spotify.com/track") and play it with spotify_play_link."""
         try:
             return f"playing {await spotify.search_play(query, kind)}"
         except SpotifyError as e:
             return f"error: {e}"
+
+    @mcp.tool()
+    async def spotify_play_link(link: str) -> str:
+        """Play one exact Spotify track, album, playlist or artist on the Mac, from its open.spotify.com link or
+        spotify: URI. Opens Spotify on the Mac first if it's closed. Use it when spotify_search_play can't search."""
+        uri = link_uri(link)
+        if not uri:
+            return "error: that isn't a Spotify track, album, playlist or artist link"
+        try:
+            await spotify.play(uri)
+        except SpotifyError as e:
+            return f"error: {e}"
+        return f"playing {uri}"
 
     @mcp.tool()
     async def publish_page(title: str, content: str, notify: bool = True) -> str:

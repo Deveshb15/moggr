@@ -2,6 +2,7 @@
 import { control as focusControl } from "./apps/focus.js";
 import { startPresence } from "./lib/presence.js";
 import { APP_NAMES } from "./lib/route.js";
+import { asleep } from "./lib/time.js";
 import { TUNE, createVoice } from "./lib/voice.js";
 
 export const state = {
@@ -9,8 +10,8 @@ export const state = {
   spotifyAt: 0,         // when progress was last known (a poll, or a tap shown on screen at once)
   spotifyOkAt: 0,       // when the server last actually answered: what "offline" is measured from
   spotifyFails: 0,      // polls in a row that got no answer at all
-  nextSong: null,       // Spotify's next queued song, for the player's "Next:" line
   playlists: [],
+  recent: [],           // Spotify songs that played on the Mac (the helper), for the shelf when playlists can't load
   weather: null,        // { cities, stale }
   transcript: [],       // [{ role, text }]
   busy: false,
@@ -121,7 +122,7 @@ function applySpotify(fresh) {
   state.spotify = fresh;
   state.spotifyAt = state.spotifyOkAt = Date.now();
   state.spotifyFails = 0;
-  if (fresh.now?.uri !== lastUri && !fresh.now?.stale) { lastUri = fresh.now?.uri; refreshNext(); }
+  if (fresh.now?.uri !== lastUri && !fresh.now?.stale) { lastUri = fresh.now?.uri; refreshRecent(); }
   emit();
   // Refresh the moment the song should end, so the next one shows up without waiting for a poll.
   const np = fresh.now;
@@ -129,12 +130,9 @@ function applySpotify(fresh) {
   if (np?.is_playing && np.duration_ms) endTimer = setTimeout(refreshSpotify, Math.max(500, np.duration_ms - np.progress_ms + 400));
 }
 
-/** The next song, for the player's "Next:" line: fetched once per song change, never polled. */
-async function refreshNext() {
-  if (!lastUri) { state.nextSong = null; return; }
+async function refreshRecent() {
   try {
-    const r = await api("/api/spotify/upnext?queue_only=true");
-    state.nextSong = r.ok ? (await r.json()).queue?.[0] || null : null;
+    state.recent = (await (await api("/api/mac/recent")).json()).items || [];
     emit();
   } catch {}
 }
@@ -213,7 +211,11 @@ export const voice = createVoice({
   onState: (v) => {
     if (v.state === "listening") setAsleep(false);
     state.voice = { ...state.voice, ...v };
-    native?.listen?.(v.state === "idle"); // the "Zoro" listener gives up the mic during a voice turn
+    // The "Zoro" listener gives up the mic while the web mic records. With barge-in (TUNE.barge, until measured on the
+    // phone) it also listens while Zoro talks or thinks, for "stop Zoro" and "Hey Zoro".
+    const busy = v.state === "speaking" || v.state === "thinking";
+    if (TUNE.barge && native?.listenBusy) native.listenBusy(v.state === "idle" || busy, busy);
+    else native?.listen?.(v.state === "idle");
     emit();
   },
 });
@@ -242,6 +244,28 @@ export function meetingLabel(m, now = Date.now(), tz) {
   return `${when} · ${m.title}`;
 }
 
+/** Mac players other than Spotify (from the Mac helper): a short app name for the subtitle. */
+const PLAYERS = { "com.brave.Browser": "Brave", "com.google.Chrome": "Chrome", "com.apple.Safari": "Safari",
+  "org.mozilla.firefox": "Firefox", "company.thebrowser.Browser": "Arc", "com.apple.Music": "Music",
+  "com.netflix.Netflix": "Netflix", "com.apple.TV": "TV", "com.apple.podcasts": "Podcasts" };
+export const isSpotify = (np) => !np?.app || np.app === "com.spotify.client";
+/** The Mac app that's playing: "Spotify", "Brave", … ("Mac" for one we don't know). */
+export const playerApp = (np) => (isSpotify(np) ? "Spotify" : PLAYERS[np.app] || "Mac");
+/** "Artist", or "Artist · Brave" when another app on the Mac is playing. */
+export const playerLine = (np) => (isSpotify(np) ? np?.artist || ""
+  : [np.artist, playerApp(np)].filter(Boolean).join(" · "));
+/** How to show what's playing: its artwork; a brand card when a site plays without artwork of its own (Netflix in a
+ *  browser: the browser fills in its own icon, so a browser's art with no artist isn't the show's); else a letter. */
+export function artMode(np) {
+  if (!np?.title) return "letter";
+  if (np.brand && !isSpotify(np) && !np.artist) return "brand";
+  return np.art ? "art" : np.brand ? "brand" : "letter";
+}
+
+/** What the music shelf shows: Spotify's playlists, else the Spotify songs that played on the Mac, else nothing. */
+export const shelfItems = (s) => (s.playlists?.length ? { label: "Playlists", items: s.playlists }
+  : s.recent?.length ? { label: "Recent", items: s.recent } : { label: "", items: [] });
+
 export const batteryLabel = (b) => (!b ? "" : `${Math.round(b.level * 100)}% · ` + (b.charging ? "charging" : `~${hoursLeft(b.level)} h`));
 /** One warning per discharge, at 20% then 10%: the threshold just crossed, else null. Plugging in re-arms both. */
 export function batteryWarning(b, warned) {
@@ -253,9 +277,8 @@ export function batteryWarning(b, warned) {
   return t;
 }
 
-/** Desk notifications (reminders, briefings) are read aloud except at night. */
-export const QUIET = { from: 23, to: 8 };
-export const isQuiet = (hour) => hour >= QUIET.from || hour < QUIET.to;
+/** Desk notifications (reminders, briefings) are read aloud except while Devesh sleeps (3 am to 9 am). */
+export const isQuiet = asleep;
 
 /** A notification replayed after a reconnect only shows if it's recent and wasn't dismissed. */
 export const shouldShow = (n, dismissed, nowSec = Date.now() / 1000) =>
@@ -347,8 +370,7 @@ function connectEvents() {
     } else if (ev.type === "transcript.done") {
       state.busy = false;
       if (state.transcript.at(-1)?.role !== "assistant") push("assistant", ev.text);
-      setTimeout(refreshSpotify, 300); // the agent may have changed playback
-      setTimeout(refreshSpotify, 1500);
+      setTimeout(refreshSpotify, 1500); // the agent may have changed playback (one look; the Mac helper pushes anyway)
     } else if (ev.type === "transcript.error") {
       state.busy = false;
       push("error", "Zoro didn't answer. Try again.");

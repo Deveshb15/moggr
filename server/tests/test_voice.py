@@ -43,8 +43,10 @@ def test_voice_turn_streams_heard_then_sentences_then_done(make_client):
     c.app.state.hub.publish = lambda type, **d: events.append(type)
     r, lines = turn(c)
     assert r.headers["content-type"].startswith("application/x-ndjson")
-    assert lines == [{"type": "heard", "text": "tell me a joke"}, {"type": "say", "text": "It's five."},
-                     {"type": "say", "text": "Want music?"}, {"type": "done", "reply": "It's five. Want music?", "end": False}]
+    # no router key in tests: everything not handled by code goes to Hermes, after the spoken "Checking."
+    assert lines == [{"type": "heard", "text": "tell me a joke"}, {"type": "say", "text": "Checking."},
+                     {"type": "say", "text": "It's five."}, {"type": "say", "text": "Want music?"},
+                     {"type": "done", "reply": "It's five. Want music?", "end": False}]
     assert len(calls) == 1
     assert events == ["transcript.user", "transcript.delta", "transcript.done"]
 
@@ -85,6 +87,7 @@ def test_closing_the_stream_mid_reply_frees_chat_lock(make_client):
     async def run():
         gen = c.app.state.voice_events(b"o" * 2000, False)
         assert json.loads(await anext(gen))["type"] == "heard"
+        assert json.loads(await anext(gen)) == {"type": "say", "text": "Checking."}
         assert json.loads(await anext(gen)) == {"type": "say", "text": "One."}
         assert c.app.state.chat_lock.locked()
         await gen.aclose()  # what Starlette does when the client disconnects
@@ -97,12 +100,13 @@ def test_speech_is_synthesized_as_soon_as_it_is_said(make_client):
     voice = FakeVoice(heard="tell me a joke")
     c = make_client(hermes_ok([]), voice=voice)
     turn(c)
+    assert c.post("/api/speak", json={"text": "Checking."}).status_code == 200
     assert c.post("/api/speak", json={"text": "It's five."}).content == b"RIFFIt's five."
     assert c.post("/api/speak", json={"text": "Want music?"}).status_code == 200
-    assert voice.spoken == ["It's five.", "Want music?"]  # each synthesized once, in order
+    assert voice.spoken == ["Checking.", "It's five.", "Want music?"]  # each synthesized once, in order
     assert c.app.state.early == {}
     assert c.post("/api/speak", json={"text": "Want music?"}).status_code == 200  # not cached any more: synthesized
-    assert voice.spoken[-1] == "Want music?" and len(voice.spoken) == 3
+    assert voice.spoken[-1] == "Want music?" and len(voice.spoken) == 4
 
 
 def test_early_synthesis_failure_fails_soft(make_client):
@@ -178,7 +182,8 @@ def test_silence_never_reaches_zoro(make_client):
 
 def test_zoro_failure_is_reported(make_client):
     _, lines = turn(make_client(lambda r: httpx.Response(502), voice=FakeVoice(heard="tell me a joke")))
-    assert lines == [{"type": "heard", "text": "tell me a joke"}, {"type": "error", "error": "Zoro didn't answer"}]
+    assert lines == [{"type": "heard", "text": "tell me a joke"}, {"type": "say", "text": "Checking."},
+                     {"type": "error", "error": "Zoro didn't answer"}]
 
 
 def test_cloud_transcription_first_local_fallback(make_client, tmp_path):
@@ -271,6 +276,14 @@ def test_sentences_stream_as_soon_as_complete():
         "A sixty-ish character sentence with no comma stays whole."]
 
 
+def test_first_clause_is_spoken_before_the_sentence_ends():
+    s = Sentences()
+    assert s.feed("Your next meeting is at 3, with the design team") == ["Your next meeting is at 3,"]
+    assert s.feed(" about the launch. Then") == ["with the design team about the launch."]
+    assert Sentences().feed("Sure, let me") == []  # too short to be worth its own piece
+    assert Sentences().feed("It costs about 1,000 rupees") == []  # a number, not a clause
+
+
 def test_whisper_phantom_thank_you_is_dropped():
     assert clean_transcript("Thank you.") == ""
     assert clean_transcript(" thanks for watching!") == ""
@@ -340,6 +353,70 @@ def test_desk_only_answers_reach_hermes_with_the_next_question(make_client):
     voice.heard = "Play the song you just found"
     turn(c)
     sent = json.loads(calls[0].content)["input"]
-    assert "Earlier on the desk" in sent and "That's Kesariya by Arijit Singh." in sent and sent.endswith("Play the song you just found")
+    assert "Earlier on the desk" in sent and "That's Kesariya by Arijit Singh." in sent and "Play the song you just found\n[Spoken reply" in sent
     turn(c)  # already handed over: not repeated
     assert "Earlier on the desk" not in json.loads(calls[1].content)["input"]
+
+
+def test_play_by_name_during_a_spotify_block_hands_over_to_hermes(make_client):
+    from moggr.spotify import SpotifyError
+    calls = []
+    c = make_client(hermes_ok(calls, reply="Playing Kesariya on your Mac."), voice=FakeVoice(heard="Play Kesariya"))
+
+    async def blocked(query):
+        raise SpotifyError("Spotify is busy. Trying again shortly.", "rate_limited", 600)
+    c.app.state.spotify.play_query = blocked
+    _, lines = turn(c)
+    assert [ln["text"] for ln in lines if ln["type"] == "say"][0] == "Spotify's search is down, so I'm finding it another way."
+    sent = json.loads(calls[0].content)["input"]
+    assert "Play Kesariya" in sent and "spotify_play_link" in sent
+    assert lines[-1]["reply"] == "Playing Kesariya on your Mac."
+
+
+def test_every_voice_turn_is_logged(make_client, tmp_path):
+    calls = []
+    c = make_client(hermes_ok(calls), voice=FakeVoice(heard="tell me a joke"))
+    turn(c)
+    lines = [json.loads(l) for f in (tmp_path / "voice").glob("*.jsonl") for l in f.read_text().splitlines()]
+    assert len(lines) == 1 and lines[0]["heard"] == "tell me a joke" and lines[0]["lane"] == "hermes"
+    assert lines[0]["said"] == "It's five. Want music?" and lines[0]["first_text_ms"] is not None
+
+
+def test_spoken_questions_ask_hermes_for_one_short_sentence(make_client):
+    calls = []
+    c = make_client(hermes_ok(calls), voice=FakeVoice(heard="what's on my calendar"))
+    turn(c)
+    body = json.loads(calls[0].content)
+    assert "what's on my calendar" in body["input"] and "one short sentence" in body["input"]
+
+
+def test_aqi_questions_survive_the_phantom_filter():
+    assert clean_transcript("What's the AQI?") == "What's the AQI?"
+    assert clean_transcript("AQI.") == "AQI."
+
+
+def spoken(text, limit=2):
+    s = Sentences(limit=limit)
+    out = s.feed(text) + s.flush()
+    return " ".join(out), s.more
+
+
+def test_spoken_answers_are_short_and_free_of_filler():
+    assert spoken("Hey Devesh, it's 32 degrees. Humidity is high. Anything else?") == ("It's 32 degrees. Humidity is high.", False)
+    assert spoken("Sure! Done, reminder set for 6.") == ("Done, reminder set for 6.", False)
+    assert spoken("Hi there.") == ("Hi there.", False)  # a greeting back is the answer, not filler
+    assert spoken("One. Two. Three. Four.") == ("One. Two.", True)  # the rest stays on screen
+    assert spoken("Done. Let me know if you need anything else. Have a great day!") == ("Done.", False)
+    assert spoken("I'm doing well, thanks for asking. How can I help?") == ("I'm doing well, thanks for asking.", False)
+
+
+def test_a_question_hermes_asks_is_always_heard():
+    assert spoken("Found two Priyas. Sharma messaged yesterday. Which one?") == ("Found two Priyas. Which one?", False)
+    assert spoken("Draft ready. Want me to send it?") == ("Draft ready. Want me to send it?", False)
+
+
+def test_the_cap_still_streams_the_first_sentence_at_once():
+    s = Sentences(limit=2)
+    assert s.feed("It's 32 degrees outside right now, quite warm. Humidity") == ["It's 32 degrees outside right now, quite warm."]
+    assert s.feed(" is high. It may rain") == []  # the second sentence waits: a question may still come
+    assert s.flush() == ["Humidity is high."] and s.more

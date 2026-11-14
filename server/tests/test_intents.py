@@ -31,6 +31,8 @@ from moggr.spotify import SpotifyError
     ("Start focus for 50 minutes", ("focus", ("start", 50))),
     ("Start a focus session", ("focus", ("start", None))),
     ("Start a twenty five minute timer", ("focus", ("start", 25))),
+    ("Set a timer for five minutes.", ("focus", ("start", 5))),
+    ("Set a timer for 200 minutes", ("focus", ("start", 180))),
     ("Stop focus", ("focus", ("stop", None))),
     ("Pause the timer", ("focus", ("pause", None))),
     ("What's the weather in Mumbai?", ("weather", "Mumbai")),

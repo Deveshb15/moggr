@@ -1,5 +1,5 @@
 import { h, html, icons } from "../lib/icons.js";
-import { api, native, post, progressMs, refreshPlaylists, spotifyDo, spotifyView, state, subscribe, toast, voice } from "../store.js";
+import { api, artMode, isSpotify, native, playerApp, post, progressMs, refreshPlaylists, shelfItems, spotifyDo, spotifyView, state, subscribe, toast, voice } from "../store.js";
 
 export const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
@@ -11,9 +11,9 @@ export function transport({ big = false, extras = true } = {}) {
   const btn = (act, label, icon, cls = "") =>
     h("button", { className: `tbtn ${cls}`, ariaLabel: label, onclick: () => spotifyDo(act) }, html(icon));
   const toggle = btn("toggle", "Play or pause", icons.play, "main");
-  const shuffle = h("button", { className: "tbtn sm", ariaLabel: "Shuffle" }, html(icons.shuffle));
+  const shuffle = h("button", { className: "tbtn sm t-shuffle", ariaLabel: "Shuffle" }, html(icons.shuffle));
   shuffle.onclick = () => spotifyDo("shuffle", { value: !state.spotify?.now?.shuffle });
-  const repeat = h("button", { className: "tbtn sm", ariaLabel: "Repeat: Off" }, html(icons.repeat));
+  const repeat = h("button", { className: "tbtn sm t-repeat", ariaLabel: "Repeat: Off" }, html(icons.repeat));
   repeat.onclick = () => spotifyDo("repeat", { value: REPEAT_NEXT[state.spotify?.now?.repeat] || "context" });
   const vol = h("input", { type: "range", min: 0, max: 100, className: "vol", ariaLabel: "Volume" });
   const pct = h("span", { className: "volpct" });
@@ -48,7 +48,7 @@ export function transport({ big = false, extras = true } = {}) {
 const IDLE = { idle: "Play something", connect: "Connect Spotify", reconnect: "Reconnect Spotify", busy: "Hold on",
   no_device: "No speaker", offline: "Offline", error: "Not now" };
 
-/** Playlist covers you can tap to start; used by the player shelf and the empty state. */
+/** Playlist covers you can tap to start; used by the empty state. */
 export function playlistCards(list, cls) {
   return list.map((p) =>
     h("button", { className: cls, onclick: () => spotifyDo("play", { uri: p.uri }) },
@@ -56,17 +56,19 @@ export function playlistCards(list, cls) {
       h("span", { className: "pl-name", textContent: p.name })));
 }
 
-/** Whether the playlist shelf was swiped away; kept across visits and reloads (storage may be unavailable). */
-const SHELF = "moggr.shelfHidden";
-export function savedShelf(storage = globalThis.localStorage) {
-  try { return storage?.getItem(SHELF) === "1"; } catch { return false; }
-}
-const saveShelf = (on) => { try { localStorage.setItem(SHELF, on ? "1" : "0"); } catch {} };
-
-/** Search results in the order the panel lists them. */
+/** Search results come in these kinds; the filter chips use the labels. */
 export const GROUPS = [["track", "Songs"], ["album", "Albums"], ["artist", "Artists"], ["playlist", "Playlists"]];
-export const grouped = (results) =>
-  GROUPS.map(([kind, label]) => [label, results.filter((r) => r.kind === kind)]).filter(([, rows]) => rows.length);
+const TOP = { track: 6, album: 2, artist: 2, playlist: 2 };
+/** What the search grid shows: one kind, or for "all" the best few of each, songs first. */
+export function shown(results, filter = "all") {
+  if (filter !== "all") return results.filter((r) => r.kind === filter);
+  return GROUPS.flatMap(([kind]) => results.filter((r) => r.kind === kind).slice(0, TOP[kind]));
+}
+/** The title without its soundtrack suffix: 'Kesariya (From "Brahmastra")' and 'X - From "Film"' show as the song. */
+export const shortTitle = (t) => t.replace(/\s*(?:-\s*|\()from\s+["“][^"”]*["”]\)?\s*$/i, "").trim() || t;
+const KIND = { track: "Song", album: "Album", artist: "Artist", playlist: "Playlist" };
+/** A result's second line: "Song · Arijit Singh", "Album · Pritam", "Artist". */
+export const kindLine = (it) => (it.sub && it.sub !== KIND[it.kind] ? `${KIND[it.kind]} · ${it.sub}` : KIND[it.kind]);
 
 /** What a tapped search result plays: a song plays inside its album, so the album carries on after it. */
 export function playBody(it) {
@@ -83,37 +85,66 @@ export function back() {
   return true;
 }
 
-const thumb = (src) => (src ? h("img", { className: "thumb", src, alt: "" }) : h("span", { className: "thumb pl-blank" }, html(icons.music)));
+const thumb = (src, round = false) => (src ? h("img", { className: `thumb${round ? " round" : ""}`, src, alt: "" })
+  : h("span", { className: "thumb pl-blank" }, html(icons.music)));
 const msg = (text) => h("div", { className: "panel-msg", textContent: text });
 const say = (box, text) => box.replaceChildren(msg(text));
 const rowText = (name, sub) => h("span", { className: "row-text" },
   h("span", { className: "row-name", textContent: name }), h("span", { className: "row-sub", textContent: sub || "" }));
 
 export function mount(el) {
+  // ---- player: the art on the left; beside it one column exactly as tall as the art. Top row (level with the art's top):
+  // where it plays, and the few actions. Then the title, as big as fits. The controls end on the art's bottom edge. ----
   const art = h("img", { className: "art-lg", alt: "" });
+  const brandMark = h("span", { className: "mark" });
+  const artBrand = h("div", { className: "art-lg art-brand", ariaHidden: "true", hidden: true }, brandMark); // Netflix: its logo on glass
+  const artBlank = h("div", { className: "art-lg art-blank", ariaHidden: "true", hidden: true }); // nothing known: a letter
 
-  // ---- player ----
-  const deviceName = h("span", { className: "m-device-name" });
-  const deviceChip = h("button", { className: "chip m-device", ariaLabel: "Choose speaker" }, html(icons.speaker), deviceName);
-  const like = h("button", { className: "tbtn sm like", ariaLabel: "Like" }, html(icons.heart));
-  const searchBtn = h("button", { className: "tbtn sm", ariaLabel: "Search Spotify" }, html(icons.search));
-  const upBtn = h("button", { className: "chip m-up", ariaLabel: "Up next" }, html(icons.list), "Up next");
-  const top = h("div", { className: "m-top" }, deviceChip, h("div", { className: "m-spacer" }), like, searchBtn, upBtn);
+  const sourceMark = h("span", { className: "mark", ariaHidden: "true" });
+  const sourceName = h("span", { className: "m-source-name" });
+  const sourceWhere = h("span", { className: "m-source-where" });
+  const source = h("div", { className: "eyebrow m-source" }, sourceMark, h("span", { className: "m-source-text" }, sourceName, sourceWhere));
+  const like = h("button", { className: "tbtn sm like", type: "button", ariaLabel: "Like" }, html(icons.heart));
+  const searchBtn = h("button", { className: "tbtn sm m-search", type: "button", ariaLabel: "Search and playlists" }, html(icons.search));
+  const upBtn = h("button", { className: "tbtn sm m-up", type: "button", ariaLabel: "Up next" }, html(icons.list));
+  const speakerBtn = h("button", { className: "tbtn sm", type: "button", ariaLabel: "Choose speaker" }, html(icons.speaker));
+  const head = h("div", { className: "m-head" }, source, h("div", { className: "m-actions" }, like, searchBtn, upBtn, speakerBtn));
   const title = h("div", { className: "m-title" });
   const artist = h("div", { className: "m-artist" });
-  const next = h("div", { className: "m-next" });
+  const by = h("div", { className: "m-by" }, artist);
+  const song = h("div", { className: "m-song" }, title, by);
   const fill = h("span");
   const pos = h("span"), dur = h("span");
   const seek = h("input", { type: "range", className: "seek", min: 0, max: 1, step: 1000, value: 0, ariaLabel: "Seek" });
   const seekWrap = h("div", { className: "seekwrap" }, h("div", { className: "bar" }, fill), h("div", { className: "times" }, pos, dur), seek);
   const tr = transport({ big: true });
-  const shelfToggle = h("button", { className: "shelf-toggle", ariaExpanded: "true" });
-  const shelf = h("div", { className: "shelf" });
-  const shelfWrap = h("div", { className: "shelf-wrap" }, shelf);
-  const meta = h("div", { className: "m-meta" }, top, title, artist, next, seekWrap, tr.el, shelfToggle, shelfWrap);
   const banner = h("div", { className: "m-banner", role: "status", hidden: true });
-  const right = h("div", { className: "m-right" }, banner, meta);
-  const player = h("div", { className: "music" }, art, right);
+  const meta = h("div", { className: "m-meta" }, head, song, banner, h("div", { className: "m-controls" }, seekWrap, tr.el));
+  const right = h("div", { className: "m-right" }, meta);
+  const player = h("div", { className: "music" }, art, artBrand, artBlank, right);
+
+  // ---- the title is the hero: the biggest size at which it fits the room between the top row and the controls, on at
+  // most two lines. "NETFLIX" fills the column. A title too long to show whole at a readable size is cut at two lines. ----
+  const MAX = 144, MIN = 52, CUT = 58, AIR = 10; // px; CUT: the size a cut title gets; AIR: kept clear above the controls
+  function fitTitle() {
+    if (player.hidden || meta.hidden || !song.clientHeight) return;
+    const room = song.clientHeight - by.offsetHeight - AIR;
+    title.classList.add("measuring"); // unclamped, so its height is the whole text's
+    const fits = (px) => {
+      title.style.fontSize = `${px}px`;
+      const h = title.offsetHeight;
+      return Math.round(h / (px * 0.95)) <= 2 && h <= room && title.scrollWidth <= title.clientWidth + 1;
+    };
+    let lo = MIN, hi = MAX;
+    if (!fits(lo)) lo = [CUT, 52, 46, 40].find((px) => 2 * px * 0.95 <= room) || 40; // too long to show whole: cut at two lines
+    else if (fits(hi)) lo = hi;
+    else while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) lo = mid; else hi = mid; }
+    title.style.fontSize = `${lo}px`;
+    title.classList.remove("measuring");
+  }
+  const refit = () => fitTitle();
+  window.addEventListener("resize", refit);
+  document.fonts?.ready.then(refit); // the compressed face is narrower than the fallback
 
   // ---- no song: a poster in the corner (what's up, in one line) and the playlists to start one; no dead controls ----
   const idleShelf = h("div", { className: "idle-shelf" });
@@ -129,52 +160,6 @@ export function mount(el) {
   const idle = h("div", { className: "music-idle", hidden: true }, idleBody);
   el.append(player, idle);
 
-  // ---- shelf: swipe it down (or tap the toggle) to hide it; the song then sits centred beside the art ----
-  // Transforms only, so the motion stays on the GPU: the shelf slides out while the whole block shifts down by half its
-  // height, which centres what's left. p is 0 (shown) to 1 (hidden); during a drag it follows the finger.
-  let shelfHidden = savedShelf();
-  const setShelf = (p) => {
-    const half = (shelfWrap.offsetHeight * p) / 2;
-    meta.style.transform = half ? `translateY(${half}px)` : "";
-    shelfWrap.style.transform = half ? `translateY(${half}px)` : "";
-    shelfWrap.style.opacity = String(1 - p);
-    shelfWrap.style.pointerEvents = p === 1 ? "none" : "";
-    player.classList.toggle("shelf-off", p === 1);
-    shelfToggle.ariaExpanded = String(p !== 1);
-    shelfToggle.textContent = p === 1 ? "Playlists ▴" : "Playlists ▾";
-  };
-  // Re-placing after a remount or new cards: jump straight there, no animation.
-  const place = () => {
-    player.classList.add("dragging");
-    setShelf(shelfHidden ? 1 : 0);
-    requestAnimationFrame(() => requestAnimationFrame(() => player.classList.remove("dragging")));
-  };
-  shelfToggle.onclick = () => { shelfHidden = !shelfHidden; saveShelf(shelfHidden); setShelf(shelfHidden ? 1 : 0); };
-  let drag = null;
-  player.addEventListener("touchstart", (e) => {
-    if (closeOpen) return (drag = null); // a panel is open: its list scrolls, nothing to swipe
-    const t = e.touches[0];
-    // Down only from the shelf itself (elsewhere it's the volume slider or the art); up from anywhere.
-    drag = shelfHidden || shelfWrap.contains(e.target) ? { x: t.clientX, y: t.clientY, p: null } : null;
-  }, { passive: true });
-  player.addEventListener("touchmove", (e) => {
-    if (!drag) return;
-    const dx = e.touches[0].clientX - drag.x, dy = e.touches[0].clientY - drag.y;
-    if (drag.p == null && Math.abs(dx) > Math.abs(dy)) { drag = null; return; } // a sideways scroll, seek or volume
-    drag.p = Math.min(1, Math.max(0, (shelfHidden ? 1 : 0) + dy / shelfWrap.offsetHeight));
-    player.classList.add("dragging");
-    setShelf(drag.p);
-  }, { passive: true });
-  const endDrag = () => {
-    if (!drag) return;
-    if (drag.p != null) { shelfHidden = shelfHidden ? drag.p > 0.75 : drag.p > 0.25; saveShelf(shelfHidden); }
-    drag = null;
-    player.classList.remove("dragging");
-    setShelf(shelfHidden ? 1 : 0); // eases from where the finger left it
-  };
-  player.addEventListener("touchend", endDrag);
-  player.addEventListener("touchcancel", endDrag);
-
   // ---- seek: the bar follows your finger, and Spotify is told once you let go ----
   let seeking = false;
   const showPos = (ms, total) => {
@@ -187,52 +172,58 @@ export function mount(el) {
   seek.onchange = () => { spotifyDo("seek", { value: +seek.value }); seeking = false; };
   seek.addEventListener("pointercancel", () => (seeking = false));
 
-  // ---- one panel (Search, Up next, Speakers) in place of the song details; art and a mini player stay ----
-  let open = null; // { box, body, mini, close, kind }
-  function openPanel(kind, titleText, opener) {
+  // ---- one panel at a time. Up next and Speakers take the column beside the art (with a mini player); Search is wide:
+  // it takes the whole screen, because a list needs the room. ----
+  let open = null; // { box, head, body, mini, close, kind }
+  function openPanel(kind, titleText, opener, { wide = false } = {}) {
     closeOpen?.();
     const inIdle = player.hidden;
-    const hide = inIdle ? idleBody : meta;
+    const hide = inIdle ? idleBody : wide ? null : meta;
     const heading = h("h2", { className: "panel-title", textContent: titleText, tabIndex: -1 });
     const body = h("div", { className: "panel-body" });
-    const mini = inIdle ? null : transport({ extras: false });
-    const box = h("section", { className: "m-panel", ariaLabel: titleText },
-      h("div", { className: "panel-head" },
-        h("button", { className: "tbtn sm", ariaLabel: "Back", onclick: () => close() }, html(icons.back)), heading),
-      body, mini ? h("div", { className: "panel-mini" }, mini.el) : null);
+    const mini = inIdle || wide ? null : transport({ extras: false });
+    const head = h("div", { className: "panel-head" },
+      h("button", { className: "tbtn sm", type: "button", ariaLabel: "Back", onclick: () => close() }, html(icons.back)), heading);
+    const box = h("section", { className: `m-panel${wide ? " wide" : ""}`, ariaLabel: titleText }, head, body,
+      mini ? h("div", { className: "panel-mini" }, mini.el) : null);
     const close = () => {
       if (open?.box !== box) return;
       box.remove();
-      hide.hidden = false;
+      if (hide) hide.hidden = false;
+      player.classList.remove("browsing");
       open = closeOpen = null;
-      if (!player.hidden) place();
+      fitTitle(); // the song may have changed while the column was hidden
       opener?.focus?.();
     };
-    hide.hidden = true;
-    (inIdle ? idle : right).append(box);
+    if (hide) hide.hidden = true;
+    if (wide && !inIdle) player.classList.add("browsing"); // the art and the column step aside
+    (inIdle ? idle : wide ? player : right).append(box);
     mini?.update(state.spotify?.now);
     heading.focus();
-    open = { box, body, mini, close, kind };
+    open = { box, head, body, mini, close, kind };
     closeOpen = close;
     return open;
   }
 
-  // ---- search ----
-  let lastQuery = "", lastResults = null;
+  // ---- search, on the whole screen. Before you type: your playlists and what played on the Mac. After: results in two
+  // columns, with chips to narrow them to one kind. ----
+  let lastQuery = "", lastResults = null, filter = "all";
   function openSearch(opener) {
-    const p = openPanel("search", "Search", opener);
-    const input = h("input", { className: "search-in", type: "search", placeholder: "Songs, albums, artists, playlists",
-      value: lastQuery, enterKeyHint: "search", ariaLabel: "Search Spotify" });
+    const p = openPanel("search", "Search", opener, { wide: true });
+    const input = h("input", { className: "search-in", type: "search", name: "q", autocomplete: "off",
+      placeholder: "Songs, albums, artists, playlists", value: lastQuery, enterKeyHint: "search", ariaLabel: "Search Spotify" });
+    const form = h("form", { className: "search-form", onsubmit: (e) => { e.preventDefault(); run(); } }, html(icons.search), input);
+    const chips = h("div", { className: "filters", role: "group", ariaLabel: "Show", hidden: true });
     const results = h("div", { className: "results" });
-    const form = h("form", { className: "search-form", onsubmit: (e) => { e.preventDefault(); run(); } },
-      input, h("button", { className: "btn-primary", textContent: "Search" }));
-    p.body.append(form, results);
+    p.head.append(form);
+    p.box.insertBefore(chips, p.body);
+    p.body.append(results);
     const row = (it) => {
-      const play = h("button", { className: "row", onclick: async () => {
+      const play = h("button", { className: "row", type: "button", onclick: async () => {
         if (await spotifyDo("play", playBody(it))) p.close(); // failed: stay here; the toast says why
-      } }, thumb(it.image), rowText(it.name, it.sub));
+      } }, thumb(it.image, it.kind === "artist"), rowText(it.name, kindLine(it)));
       if (it.kind !== "track") return play;
-      const add = h("button", { className: "tbtn sm", ariaLabel: `Add ${it.name} to queue`, onclick: async () => {
+      const add = h("button", { className: "tbtn sm", type: "button", ariaLabel: `Add ${it.name} to queue`, onclick: async () => {
         native?.haptic();
         try {
           const r = await post("/api/spotify/queue", { uri: it.uri });
@@ -241,16 +232,30 @@ export function mount(el) {
       } }, html(icons.plus));
       return h("div", { className: "row-wrap" }, play, add);
     };
-    const show = (list) => {
-      if (!list.length) return say(results, `No results for “${lastQuery}”`);
-      results.replaceChildren(...grouped(list).flatMap(([label, rows]) =>
-        [h("div", { className: "group-head", textContent: label }), ...rows.map(row)]));
+    const browse = () => {
+      chips.hidden = true;
+      const group = (label, list, kind) => (list?.length
+        ? [h("div", { className: "group-head", textContent: label }), ...list.map((x) => row({ kind, ...x }))] : []);
+      const parts = [...group("Your playlists", state.playlists, "playlist"), ...group("Recently on your Mac", state.recent, "track")];
+      results.replaceChildren(...(parts.length ? parts : [msg("Search Spotify for something to play.")]));
+    };
+    const show = () => {
+      if (!lastResults.length) { chips.hidden = true; return say(results, `No results for “${lastQuery}”`); }
+      const kinds = GROUPS.filter(([kind]) => lastResults.some((r) => r.kind === kind));
+      if (!kinds.some(([kind]) => kind === filter)) filter = "all";
+      chips.hidden = kinds.length < 2;
+      chips.replaceChildren(...[["all", "All"], ...kinds].map(([kind, label]) => h("button", { className: "filter", type: "button",
+        ariaPressed: String(kind === filter), textContent: label, onclick: () => { filter = kind; show(); } })));
+      results.replaceChildren(...shown(lastResults, filter).map(row));
+      p.body.scrollTop = 0;
     };
     async function run() {
       const q = input.value.trim();
       if (!q) return;
       input.blur(); // closes the keyboard so the results have the screen
       lastQuery = q;
+      filter = "all";
+      chips.hidden = true;
       say(results, "Searching…");
       try {
         const r = await api(`/api/spotify/search?q=${encodeURIComponent(q)}`);
@@ -258,11 +263,16 @@ export function mount(el) {
         if (open !== p) return;
         if (!r.ok) return say(results, j.error || "Search failed");
         lastResults = j.results;
-        show(lastResults);
+        show();
       } catch { say(results, "Can't reach the server"); }
     }
-    if (lastResults) show(lastResults);
-    else { say(results, "Search Spotify"); input.focus(); }
+    input.addEventListener("input", () => { // cleared: back to your playlists
+      if (input.value.trim() || !lastResults) return;
+      lastQuery = "";
+      lastResults = null;
+      browse();
+    });
+    if (lastResults) show(); else browse();
   }
 
   // ---- up next: Spotify's own queue first, then the album or your playlist from this song on ----
@@ -280,7 +290,7 @@ export function mount(el) {
       const queue = ctx && !state.spotify?.now?.shuffle ? j.queue.filter((x) => !inCtx.has(x.uri)) : j.queue;
       const parts = [];
       if (queue.length || !ctx) {
-        parts.push(h("div", { className: "group-head", textContent: "Up next" }));
+        if (ctx) parts.push(h("div", { className: "group-head", textContent: "Queued" })); // alone, the panel's title says it
         parts.push(...(queue.length ? queue.slice(0, 30).map((x) => h("div", { className: "row static" }, thumb(x.image), rowText(x.name, x.sub)))
           : [msg("Nothing queued")]));
       }
@@ -364,7 +374,7 @@ export function mount(el) {
     } catch { if (likeUri === uri) { liked = !want; paintLike(); } toast("Can't reach the server"); }
   }
 
-  deviceChip.onclick = () => openSpeakers(deviceChip);
+  speakerBtn.onclick = () => openSpeakers(speakerBtn);
   like.onclick = toggleLike;
   searchBtn.onclick = () => openSearch(searchBtn);
   idleSearch.onclick = () => openSearch(idleSearch);
@@ -381,7 +391,7 @@ export function mount(el) {
     banner.replaceChildren(...parts);
   };
 
-  let shelfKey = null, idleKey = null, wasPlaying = false, viewState = "";
+  let idleKey = null, viewState = "", fitKey = "";
   function render(s) {
     const view = spotifyView(s.spotify, s.spotifyOkAt, s.spotifyFails);
     viewState = view.state;
@@ -393,33 +403,50 @@ export function mount(el) {
     idle.hidden = playing;
     open?.box.classList.toggle("blocked", view.state !== "playing" && view.state !== "idle");
     open?.mini?.update(np);
-    const key = s.playlists.map((p) => p.uri).join();
+    const shelfNow = shelfItems(s);
+    const key = shelfNow.label + shelfNow.items.map((p) => p.uri).join();
     if (!playing) {
-      wasPlaying = false;
       idleTitle.textContent = IDLE[view.state] || IDLE.idle;
       idleSub.textContent = view.message || "Pick a playlist. It plays on your Mac.";
       idleLink.hidden = !connect && view.action !== "reconnect";
       idleLink.textContent = connect ? "Connect" : "Reconnect";
       idleSearch.hidden = idleAsk.hidden = connect;
-      const lists = connect ? [] : s.playlists;
+      const lists = connect ? [] : shelfNow.items;
       idle.classList.toggle("bare", !lists.length); // no playlists yet: the poster takes the whole screen
       if (key + connect !== idleKey) { idleKey = key + connect; idleShelf.replaceChildren(...playlistCards(lists, "pl-lg")); }
       return;
     }
     paintBanner(view);
-    title.textContent = np.title;
+    // Where it plays: on the Mac a quiet "[logo] Netflix · Brave on Mac" (the helper says which app and site); through
+    // Spotify's own devices, the speaker chip. Other apps than Spotify get only the controls that work for them.
+    // The eyebrow says where it plays: "[N] NETFLIX · BRAVE ON MAC" from the helper, or "SPOTIFY · <speaker>".
+    const onMac = !!np.app, spotifyNow = isSpotify(np), brand = np.brand;
+    speakerBtn.hidden = onMac;
+    const app = onMac ? playerApp(np) : "Spotify", name = brand?.name || (spotifyNow ? "Spotify" : np.site || app);
+    const said = name.toLowerCase() === np.title.trim().toLowerCase(); // Netflix's title is just "Netflix": the logo says it
+    const where = onMac ? `${name === app ? "" : `${app} `}on Mac` : np.device?.name || "";
+    sourceName.textContent = said ? "" : name;
+    sourceWhere.textContent = said || !where ? where : ` · ${where}`;
+    sourceMark.hidden = !brand?.logo;
+    if (brand?.logo) sourceMark.style.setProperty("--logo", `url("${brand.logo}")`);
+    player.classList.toggle("other", !spotifyNow);
+    seek.disabled = !spotifyNow;
+    title.textContent = shortTitle(np.title);
     artist.textContent = np.artist || "";
-    next.textContent = s.nextSong ? `Next: ${s.nextSong.name}${s.nextSong.sub ? ` · ${s.nextSong.sub}` : ""}` : "";
-    deviceName.textContent = np.device?.name || "Choose speaker";
-    if (np.art) { if (art.src !== np.art) art.src = np.art; } else art.removeAttribute("src");
+    like.hidden = !spotifyNow;
+    const fk = [np.title, np.artist, song.clientHeight].join("|");
+    if (fk !== fitKey) { fitKey = fk; fitTitle(); }
+    const mode = artMode(np);
+    art.hidden = mode !== "art";
+    artBrand.hidden = mode !== "brand";
+    artBlank.hidden = mode !== "letter";
+    if (mode === "art") { if (art.getAttribute("src") !== np.art) art.src = np.art; } else art.removeAttribute("src");
+    if (mode === "brand") brandMark.style.setProperty("--logo", `url("${brand.logo}")`); // its colour is the face
+    if (mode === "letter") artBlank.textContent = [...np.title.trim()][0]?.toUpperCase() || "♪";
     tr.update(np);
     if (np.duration_ms && !seeking) seek.max = np.duration_ms;
     if (np.uri !== likeUri && !np.stale) checkLike(np.uri);
     if (open?.kind === "upnext" && np.uri !== upUri && !np.stale) loadUpNext(open);
-    const cardsChanged = key !== shelfKey;
-    if (cardsChanged) { shelfKey = key; shelf.replaceChildren(...playlistCards(s.playlists, "pl")); }
-    if ((cardsChanged || !wasPlaying) && !open) place(); // measured after the cards are in, so the song centres fully
-    wasPlaying = true;
   }
   const tick = () => {
     const np = state.spotify?.now;
@@ -436,5 +463,5 @@ export function mount(el) {
   if (!state.playlists.length) refreshPlaylists();
   tick();
   const t = setInterval(() => document.hidden || tick(), 1000); // nothing to draw while hidden (another app, screen off)
-  return () => { off(); clearInterval(t); closeOpen = null; open = null; };
+  return () => { off(); clearInterval(t); window.removeEventListener("resize", refit); closeOpen = null; open = null; };
 }

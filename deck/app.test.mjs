@@ -84,10 +84,10 @@ test("voice activity: waits, ends after silence, cancels when nobody speaks, cap
   assert.equal(vadStep({ elapsed: 1000, heardSpeechAt: null, lastLoudAt: 0 }), "wait");
   assert.equal(vadStep({ elapsed: VAD.noSpeechTimeout, heardSpeechAt: null, lastLoudAt: 0 }), "cancel");
   assert.equal(vadStep({ elapsed: VAD.noSpeechTimeout, heardSpeechAt: null, lastLoudAt: 0, maxLevel: 0.1 }), "stop");
-  assert.equal(vadStep({ elapsed: 3000, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait");
+  assert.equal(vadStep({ elapsed: 2800, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait");
   assert.equal(vadStep({ elapsed: 3700, heardSpeechAt: 800, lastLoudAt: 2500 }), "stop");
-  assert.equal(vadStep({ elapsed: 2500 + 650, heardSpeechAt: 800, lastLoudAt: 2500 }), "stop"); // you stopped talking
-  assert.equal(vadStep({ elapsed: 2500 + 450, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait"); // a pause mid-sentence
+  assert.equal(vadStep({ elapsed: 2500 + 450, heardSpeechAt: 800, lastLoudAt: 2500 }), "stop"); // you stopped talking
+  assert.equal(vadStep({ elapsed: 2500 + 300, heardSpeechAt: 800, lastLoudAt: 2500 }), "wait"); // a pause mid-sentence
   assert.equal(vadStep({ elapsed: VAD.maxLength, heardSpeechAt: 800, lastLoudAt: VAD.maxLength - 10 }), "stop");
   assert.ok(isLoud(0.1, 0.01) && !isLoud(0.003, 0.001) && !isLoud(0.045, 0.02));
 });
@@ -290,8 +290,8 @@ test("Spotify controls update the screen before Spotify answers", async () => {
 
 test("desk notifications: quiet at night, replays only when recent and not dismissed", async () => {
   const { isQuiet, shouldShow } = await import("./store.js");
-  assert.ok(isQuiet(23) && isQuiet(2) && isQuiet(7));
-  assert.ok(!isQuiet(8) && !isQuiet(14) && !isQuiet(22));
+  assert.ok(isQuiet(3) && isQuiet(5) && isQuiet(8));
+  assert.ok(!isQuiet(9) && !isQuiet(14) && !isQuiet(23) && !isQuiet(2));
   const now = 1_000_000;
   assert.ok(shouldShow({ id: "a", at: now - 3600 }, [], now)); // live: always
   assert.ok(shouldShow({ id: "a", at: now - 60, replay: true }, [], now));
@@ -355,21 +355,22 @@ test("new controls update the screen before Spotify answers", async () => {
   assert.deepEqual([np.title, np.artist, np.art, np.progress_ms, np.is_playing], ["New", "A", "https://i", 0, true]);
 });
 
-test("the hidden playlist shelf is remembered, and broken storage means shown", async () => {
-  const { savedShelf } = await import("./apps/music.js");
-  assert.equal(savedShelf({ getItem: () => "1" }), true);
-  assert.equal(savedShelf({ getItem: () => "0" }), false);
-  assert.equal(savedShelf({ getItem: () => "junk" }), false);
-  assert.equal(savedShelf({ getItem: () => { throw new Error("blocked"); } }), false);
-  assert.equal(savedShelf(undefined), false);
-});
 
-test("search results group by kind, and a song plays inside its album", async () => {
-  const { grouped, playBody } = await import("./apps/music.js");
-  const rows = [{ kind: "playlist", name: "P" }, { kind: "track", name: "S1" }, { kind: "track", name: "S2" }, { kind: "artist", name: "A" }];
-  assert.deepEqual(grouped(rows).map(([label, r]) => [label, r.map((x) => x.name)]),
-    [["Songs", ["S1", "S2"]], ["Artists", ["A"]], ["Playlists", ["P"]]]);
-  assert.deepEqual(grouped([]), []);
+test("search shows the best few of each kind (songs first) or one kind, and a song plays inside its album", async () => {
+  const { shown, kindLine, playBody } = await import("./apps/music.js");
+  const songs = Array.from({ length: 8 }, (_, i) => ({ kind: "track", name: `S${i}` }));
+  const rows = [{ kind: "playlist", name: "P" }, ...songs, { kind: "artist", name: "A", sub: "Artist" }];
+  assert.deepEqual(shown(rows).map((x) => x.name), ["S0", "S1", "S2", "S3", "S4", "S5", "A", "P"]);
+  assert.equal(shown(rows, "track").length, 8);
+  assert.deepEqual(shown([]), []);
+  assert.equal(kindLine({ kind: "track", sub: "Arijit Singh" }), "Song · Arijit Singh");
+  assert.equal(kindLine({ kind: "artist", sub: "Artist" }), "Artist");
+  assert.equal(kindLine({ kind: "playlist" }), "Playlist");
+  const { shortTitle } = await import("./apps/music.js");
+  assert.equal(shortTitle('Hone Do Jo Hota Hai - From "Kho Gaye Hum Kahan"'), "Hone Do Jo Hota Hai");
+  assert.equal(shortTitle('Kesariya (From "Brahmastra")'), "Kesariya");
+  assert.equal(shortTitle("Far From Home"), "Far From Home");
+  assert.equal(shortTitle('From "X"'), 'From "X"'); // never empty
   const song = { kind: "track", name: "S", sub: "A", image: "i", uri: "spotify:track:s", context_uri: "spotify:album:al" };
   assert.deepEqual(playBody(song), { uri: "spotify:album:al", offset: "spotify:track:s", title: "S", artist: "A", art: "i" });
   assert.equal(playBody({ ...song, context_uri: undefined }).uri, "spotify:track:s");
@@ -450,8 +451,8 @@ test("battery label, hours left and one warning per discharge at 20% then 10%", 
 });
 
 test("face family follows the day and goes red-on-black for the bedside at night", () => {
-  assert.deepEqual([0, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 23].map(partOfDay),
-    ["night", "night", "dawn", "dawn", "day", "day", "afternoon", "afternoon", "dusk", "dusk", "night", "night"]);
+  assert.deepEqual([0, 2, 3, 8, 9, 10, 11, 12, 13, 16, 17, 20, 21, 23].map(partOfDay), // his day is 9 am to 9 pm
+    ["night", "night", "night", "night", "dawn", "dawn", "day", "day", "afternoon", "afternoon", "dusk", "dusk", "night", "night"]);
 });
 
 test("every face reads: numerals at 3:1, labels and secondary text at 4.5:1", () => {
@@ -470,7 +471,7 @@ test("every face is used by the schedule, and the stylesheet reads only colours 
   assert.deepEqual([...used].sort(), Object.keys(FACES).sort());
   const set = Object.keys(tokens(FACES.coral));
   assert.deepEqual(set.filter((k) => k.startsWith("--")).sort(), [...FACE_VARS].sort());
-  const local = ["--dock", "--num", "--s", "--eye", "--dx", "--dy", "--spring", "--lvl"]; // layout variables, not colours
+  const local = ["--dock", "--num", "--s", "--eye", "--dx", "--dy", "--spring", "--lvl", "--art", "--logo"]; // layout, not colours
   for (const [, v] of CSS.matchAll(/var\((--[a-z-]+)/g)) assert.ok(FACE_VARS.includes(v) || local.includes(v), `style.css reads unknown ${v}`);
 });
 
@@ -493,14 +494,16 @@ test("Zoro's eyes never loop while idle outside the Zoro app: only active states
 });
 
 test("schedule: same day and hour give the same face, the next day another face of the same family", () => {
-  const a = scheduledFace(new Date(2026, 10, 14, 10)), b = scheduledFace(new Date(2026, 10, 14, 11, 59));
-  const c = scheduledFace(new Date(2026, 10, 15, 10));
+  const a = scheduledFace(new Date(2026, 10, 14, 11)), b = scheduledFace(new Date(2026, 10, 14, 12, 59));
+  const c = scheduledFace(new Date(2026, 10, 15, 11));
   assert.equal(a.slot, "day");
   assert.equal(a.name, b.name);
   assert.notEqual(a.name, c.name);
   assert.ok(FAMILIES.day.includes(c.name));
-  assert.equal(scheduledFace(new Date(2026, 10, 14, 0)).name, "night");
-  assert.equal(scheduledFace(new Date(2026, 10, 14, 4, 59)).name, "night");
+  assert.equal(scheduledFace(new Date(2026, 10, 14, 3)).name, "night");
+  assert.equal(scheduledFace(new Date(2026, 10, 14, 8, 59)).name, "night");
+  assert.equal(scheduledFace(new Date(2026, 10, 14, 23)).name, "night");
+  assert.equal(scheduledFace(new Date(2026, 10, 14, 20, 59)).slot, "dusk");
 });
 
 const pixels = (...rgbs) => new Uint8ClampedArray(rgbs.flatMap(([r, g, b]) => Array(50).fill([r, g, b, 255]).flat()));
@@ -518,13 +521,20 @@ test("cover colours: the dominant vivid hue becomes a face whose labels read at 
 });
 
 test("Home and Music take the cover's colour while playing, but never at night or on other screens", () => {
-  const cover = { face: "#3355aa", ink: "#ffffff" }, noon = new Date(2026, 10, 14, 12), late = new Date(2026, 10, 14, 22);
+  const cover = { face: "#3355aa", ink: "#ffffff" }, noon = new Date(2026, 10, 14, 12), late = new Date(2026, 10, 14, 4);
   assert.equal(resolveFace({ date: noon, route: "home", playing: true, coverFace: cover }).face, cover);
   assert.equal(resolveFace({ date: noon, route: "music", playing: true, coverFace: cover }).face, cover);
   assert.notEqual(resolveFace({ date: noon, route: "clock", playing: true, coverFace: cover }).face, cover);
   assert.notEqual(resolveFace({ date: noon, route: "home", playing: false, coverFace: cover }).face, cover);
   assert.notEqual(resolveFace({ date: noon, route: "home", playing: true, coverFace: null }).face, cover);
-  assert.equal(resolveFace({ date: late, route: "home", playing: true, coverFace: cover }).face, FACES.night);
+  assert.equal(resolveFace({ date: late, route: "home", playing: true, coverFace: cover }).face, FACES.night); // asleep
+  const working = new Date(2026, 10, 14, 23); // the night face is on, but he's working: covers still colour the screen
+  assert.equal(resolveFace({ date: working, route: "music", playing: true, coverFace: cover }).face, cover);
+  assert.equal(resolveFace({ date: working, route: "home", playing: false, coverFace: cover }).face, FACES.night);
+});
+
+test("Home keeps one layout whether or not a song plays (only the colours follow the cover)", () => {
+  assert.ok(!/\.home\.playing/.test(CSS), "no separate Home layout while a song plays");
 });
 
 test("a long sentence is captioned in even parts, in step with the audio", async () => {
@@ -574,4 +584,115 @@ test("sitting-down detection: motion score, away after 5 min of stillness, one s
   assert.equal(nudges, 1);
   r = presenceStep(r.p, false, 200 * min); assert.equal(r.away, true);
   assert.equal(r.p.nudged, false); // a break resets it
+});
+
+test("Mac players other than Spotify are labelled with their app", async () => {
+  const { playerLine, isSpotify } = await import("./store.js");
+  assert.equal(playerLine({ artist: "Niyam", app: "com.spotify.client" }), "Niyam");
+  assert.equal(playerLine({ artist: "Crossfader", app: "com.brave.Browser" }), "Crossfader · Brave");
+  assert.equal(playerLine({ artist: "", app: "com.example.Unknown" }), "Mac");
+  assert.equal(playerLine({ artist: "Arijit" }), "Arijit"); // Web API rows have no app
+  assert.equal(isSpotify({ app: "com.netflix.Netflix" }), false);
+});
+
+test("the music shelf offers playlists, else what played on the Mac, else nothing", async () => {
+  const { shelfItems, playerApp } = await import("./store.js");
+  const pl = [{ name: "Chill", uri: "spotify:playlist:1" }], rec = [{ name: "Iraada", uri: "spotify:track:1" }];
+  assert.deepEqual(shelfItems({ playlists: pl, recent: rec }), { label: "Playlists", items: pl });
+  assert.deepEqual(shelfItems({ playlists: [], recent: rec }), { label: "Recent", items: rec });
+  assert.deepEqual(shelfItems({ playlists: [], recent: [] }), { label: "", items: [] });
+  assert.equal(playerApp({ app: "com.brave.Browser" }), "Brave");
+  assert.equal(playerApp({ app: "com.spotify.client" }), "Spotify");
+});
+
+test("what's playing shows its art, a brand card when a site has none of its own, else a letter", async () => {
+  const { artMode } = await import("./store.js");
+  const brand = { name: "Netflix", hex: "E50914", logo: "/api/mac/logo/netflix.svg" };
+  assert.equal(artMode({ title: "Netflix", app: "com.brave.Browser", art: "/a/brave-icon", brand }), "brand");
+  assert.equal(artMode({ title: "Lofi", artist: "Lofi Girl", app: "com.brave.Browser", art: "/a/thumb", brand }), "art");
+  assert.equal(artMode({ title: "Iraada", artist: "Niyam", app: "com.spotify.client", art: "/a/cover" }), "art");
+  assert.equal(artMode({ title: "Some page", app: "com.brave.Browser" }), "letter");
+  assert.equal(artMode(null), "letter");
+  const { faceFromHex } = await import("./lib/faces.js");
+  assert.ok(faceFromHex("E50914") && faceFromHex("#E50914").face === faceFromHex("E50914").face);
+  assert.equal(faceFromHex("nope"), null);
+});
+
+test("barge-in: Hey Zoro mid-answer starts the new question, a tap listens, stop Zoro ends, Zoro's own name is ignored", async () => {
+  const { createVoice } = await import("./lib/voice.js");
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const realFetch = globalThis.fetch, realAudio = globalThis.Audio;
+  const sent = [];
+  let reply = "One thing first. Then another thing. And a third.";
+  globalThis.fetch = async (url, o) => {
+    if (url === "/api/speak") return new Response(new Blob(["RIFF"]));
+    sent.push(url);
+    const says = reply.split(". ").map((t) => JSON.stringify({ type: "say", text: t }) + "\n").join("");
+    return new Response(`{"type":"heard","text":"q"}\n${says}{"type":"done","reply":"r","end":false}\n`);
+  };
+  globalThis.Audio = class { // each piece "plays" for 150 ms
+    play() { this.t = setTimeout(() => this.onended?.(), 150); return Promise.resolve(); }
+    pause() { clearTimeout(this.t); }
+  };
+  const wav = btoa("RIFF" + "x".repeat(2000));
+  const make = () => {
+    const logs = [], states = [], read = [];
+    const native = { readTurn: (at) => (read.push(at), wav), cancelTurn: () => {} };
+    const v = createVoice({ post: async () => {}, onState: (s) => states.push(s.state), log: (m) => logs.push(m), native });
+    return { v, logs, states, read };
+  };
+  const speaking = async (v) => { for (let i = 0; i < 100 && v.state !== "speaking"; i++) await sleep(10); };
+  try {
+    // "Hey Zoro, ..." while Zoro answers: the answer stops and the phone's new recording is sent
+    let { v, logs, read } = make();
+    let talking = v.talk({ wakeAt: 42, nativeCapture: true });
+    await sleep(300);
+    v.turnAudio(42, "done");
+    await speaking(v);
+    v.talk({ wakeAt: 50, nativeCapture: true });
+    v.turnAudio(50, "done"); // the phone finished recording the new question at once
+    await talking;
+    await sleep(600);
+    assert.ok(logs.some((m) => m.includes("turn end turn=w42.0 reason=wake")));
+    assert.ok(read.includes("50") && logs.some((m) => m.includes("turn start turn=w50.0")));
+    await sleep(1500);
+
+    // a tap while Zoro answers: it stops and listens for a follow-up (no web mic in Node, so that turn fails)
+    ({ v, logs } = make());
+    talking = v.talk({ wakeAt: 60, nativeCapture: true });
+    await sleep(300);
+    v.turnAudio(60, "done");
+    await speaking(v);
+    v.talk();
+    await talking;
+    assert.ok(logs.some((m) => m.includes("turn end turn=w60.0 reason=tap")));
+    assert.ok(!logs.some((m) => m.includes("turn end turn=w60.0 reason=answered")));
+
+    // "stop Zoro": ends the conversation, no follow-up
+    ({ v, logs } = make());
+    talking = v.talk({ wakeAt: 70, nativeCapture: true });
+    await sleep(300);
+    v.turnAudio(70, "done");
+    await speaking(v);
+    v.stop();
+    await talking;
+    assert.ok(logs.some((m) => m.includes("turn end turn=w70.0 reason=stop")));
+    assert.equal(sent.filter((u) => u.includes("follow_up=true")).length, 0);
+
+    // Zoro saying its own name doesn't stop it
+    reply = "I am Zoro, your desk assistant. Nice to meet you.";
+    ({ v, logs } = make());
+    talking = v.talk({ wakeAt: 80, nativeCapture: true });
+    await sleep(300);
+    v.turnAudio(80, "done");
+    await speaking(v);
+    v.stop();
+    v.talk({ wakeAt: 81, nativeCapture: true });
+    assert.ok(logs.some((m) => m.includes("stop ignored")) && logs.some((m) => m.includes("wake ignored turn=w81")));
+    v.talk(); // a tap still works
+    await talking;
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.Audio = realAudio;
+  }
 });

@@ -18,7 +18,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import calendar, cricket, hermes, intents, jobs, mcp_tools, songid
+from . import brands, calendar, cricket, hermes, intents, jobs, mcp_tools, router, songid
+from .journal import Journal
+from .mac import ART_ID, MacLink
 from .auth import COOKIE, Auth
 from .events import Hub
 from .pages import Pages, run_cmd
@@ -30,8 +32,17 @@ log = logging.getLogger("moggr")
 # Zoro's fixed acknowledgements (deploy/hermes/SOUL-research.md says them word for word): kept as audio, so they
 # play the moment they're said instead of after a TTS wait.
 ACKS = ("On it, I'll send it to you on Telegram.", "On it, give me a minute.", "I couldn't start that.",
-        "That's already running.", "Cancelled.", "Done.")
-ASIDE_MAX = 12  # desk-only exchanges kept for Hermes's next turn
+        "That's already running.", "Cancelled.", "Done.", "More on screen.", "Sorry?", *filter(None, router.ACKS.values()))
+PENDING_MAX = 30   # undelivered desk exchanges prepended to one Hermes turn (older ones go in the idle flush)
+FLUSH_IDLE = 180   # seconds without any voice/chat turn before pending desk exchanges are sent to Hermes on their own
+FLUSH_CHECK = 60   # seconds between checks
+FLUSH_MAX_BACKOFF = 1800
+FLUSH_PROMPT = ("[Desk log, answered without you; treat it as part of this conversation and save anything worth "
+                "remembering with your memory tool. Reply only OK.]")
+# Added to every spoken question (not Telegram or typed chat): Zoro answers like Alexa, not like a chat window.
+VOICE_RULES = ("[Spoken reply, read aloud: one short sentence, under 20 words. For an action, just confirm what you did "
+               "(\"Done, reminder set for 6.\"). No greeting, no filler, no follow-up question or offer unless you "
+               "truly need an answer.]")
 MAX_AUDIO = 2_000_000  # bytes; about 2 minutes of opus, far more than one request needs
 
 
@@ -56,6 +67,10 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     spotify = Spotify(http, env.get("SPOTIFY_CLIENT_ID", ""), env.get("SPOTIFY_CLIENT_SECRET", ""),
                       env.get("SPOTIFY_REDIRECT_URI", ""), data, env.get("SPOTIFY_DEVICE", ""))
     mcp_token = env["MOGGR_MCP_TOKEN"]
+    mac_token = env.get("MOGGR_MAC_TOKEN", "")  # the Mac helper's bearer; no token, no /mac routes
+    if mac_token:
+        spotify.mac = MacLink()
+    brand_marks = brands.Brands(http, data / "brands")
     pages = None
     if env.get("MOGGR_PAGES_PROJECT"):  # Cloudflare Pages: a separate site from the deck, so its cookie never applies
         pages = Pages(http, data / "pages", env["MOGGR_PAGES_PROJECT"], env["MOGGR_PAGES_URL"],
@@ -69,13 +84,17 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     voice = voice or Voice(Path(env.get("MOGGR_MODELS", "models")), env.get("MOGGR_STT_MODEL", "small.en"))
     chat_lock = asyncio.Lock()
     session = hermes.Session()
-    # Turns the desk answers itself (fast lane, song ID) never reach Hermes. They're kept here and handed to Hermes
-    # with the next question, so "play the song you just found" works. Server memory only; ASIDE_MAX newest.
-    aside: list[str] = []
+    # Turns the desk answers itself (fast lane, router, song ID) never reach Hermes. The journal keeps them on disk and
+    # hands them to Hermes with the next question (so "play the song you just found" works), or on their own after a
+    # quiet spell, so Hermes's memory misses nothing.
+    journal = Journal(data / "desk-journal.jsonl")
+    flush = {"task": None, "last_turn": time.monotonic(), "next": 0.0, "backoff": FLUSH_IDLE}
+
+    recent: list[str] = []  # this conversation's turns (all routes), for the router's context
+    unclear = {"streak": 0}  # "Sorry?" once; a second unclear turn in a row ends the conversation quietly
 
     def remember(said: str, answered: str):
-        aside.append(f"Devesh: {said} | Desk: {answered}")
-        del aside[:-ASIDE_MAX]
+        journal.add(f"Devesh: {said} | Desk: {answered}")
     tasks: set[asyncio.Task] = set()
     early: dict[str, tuple[float, asyncio.Future]] = {}  # text -> its synthesis, started when the "say" went out
     ack_pieces = {p for a in ACKS for p in (lambda s: s.feed(a + " ") + s.flush())(Sentences())}  # as a reply's opener
@@ -97,6 +116,17 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                 log.exception("ack warm-up failed")
                 return
 
+    def voice_log(turn: str, **fields):
+        """One line per voice turn (what Zoro heard, how it was handled, what it said, timings), for reviewing."""
+        # ponytail: a JSONL file per day, never pruned (text only, ~100 KB a day of talk); prune if it grows.
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        try:
+            (data / "voice").mkdir(exist_ok=True)
+            with open(data / "voice" / f"{now:%Y-%m-%d}.jsonl", "a") as f:
+                f.write(json.dumps({"at": f"{now:%H:%M:%S}", "turn": turn, **fields}) + "\n")
+        except OSError:
+            log.exception("voice log failed")
+
     def background(coro):
         task = asyncio.create_task(coro)
         tasks.add(task)  # keep a reference so the task isn't garbage-collected mid-run
@@ -108,6 +138,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             background(asyncio.to_thread(voice.warm))  # load speech models now, not on the first request
             background(asyncio.to_thread(warm_acks))
         background(spotify_push())
+        background(flush_loop())
         if env.get("MOGGR_HERMES_HOME"):  # research reports: a deck notice once Hermes has delivered to Telegram
             background(jobs.watch(Path(env["MOGGR_HERMES_HOME"]) / "cron" / "jobs.json", research_notice))
             # meeting reminders: does nothing until Google is connected in Hermes (google_token.json)
@@ -135,7 +166,45 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             background(run_cmd([env.get("MOGGR_HERMES_BIN", "hermes"), "send", "--to", env["MOGGR_TELEGRAM_TO"],
                                 f"Meeting in 5 minutes: {event['title']} at {at}"], {}, 30))
 
-    async def converse(text: str, image: str | None = None):
+    async def flush_once():
+        """Send pending desk exchanges to Hermes on their own (no speech, nothing on the deck)."""
+        sent = journal.pending()
+        async with chat_lock:
+            async for _ in hermes.stream_reply(http, env.get("HERMES_URL", "http://127.0.0.1:8642"), env["HERMES_KEY"],
+                                               FLUSH_PROMPT + "\n" + "\n".join(line for _, line in sent), session.current()):
+                pass
+        journal.mark([i for i, _ in sent])
+        log.info("desk journal flushed lines=%d", len(sent))
+
+    async def flush_loop():
+        while True:
+            await asyncio.sleep(FLUSH_CHECK)
+            now = time.monotonic()
+            if (not journal.pending() or chat_lock.locked() or now - flush["last_turn"] < FLUSH_IDLE
+                    or now < flush["next"]):
+                continue
+            flush["task"] = asyncio.create_task(flush_once())
+            try:
+                await flush["task"]
+                flush["backoff"] = FLUSH_IDLE
+            except asyncio.CancelledError:
+                if not flush["task"].cancelled():
+                    raise  # the loop itself is being stopped
+            except Exception as e:  # Hermes down or anything else: wait longer each time, never stop the loop
+                flush["next"] = time.monotonic() + flush["backoff"]
+                flush["backoff"] = min(flush["backoff"] * 2, FLUSH_MAX_BACKOFF)
+                log.warning("desk journal flush failed: %s", e)
+            finally:
+                flush["task"] = None
+
+    async def make_way():
+        """A voice or chat turn arrived: it goes first. A running flush is cancelled (its lines stay pending)."""
+        flush["last_turn"] = time.monotonic()
+        if (t := flush["task"]) and not t.done():
+            t.cancel()
+            await asyncio.wait([t])
+
+    async def converse(text: str, image: str | None = None, hint: str = ""):
         """One Hermes turn (caller holds chat_lock): streams deltas to the deck and yields them. Raises HermesError.
         image: a data URL sent along with the text (the camera's "what's this")."""
         hub.publish("transcript.user", text=text)
@@ -143,21 +212,20 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         try:
             # Hermes has no clock of its own; the desk's local time makes "in 20 minutes" or "what day is it" work.
             stamp = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%a %d %b %Y, %-I:%M %p IST")
-            sent = list(aside)
+            sent = journal.pending(PENDING_MAX)
             earlier = ("[Earlier on the desk, answered without you; treat it as part of this conversation:\n"
-                       + "\n".join(sent) + "]\n") if sent else ""
+                       + "\n".join(line for _, line in sent) + "]\n") if sent else ""
             async for delta in hermes.stream_reply(http, env.get("HERMES_URL", "http://127.0.0.1:8642"),
-                                                   env["HERMES_KEY"], f"{earlier}[Desk time: {stamp}] {text}",
+                                                   env["HERMES_KEY"],
+                                                   f"{earlier}[Desk time: {stamp}] {text}" + (f"\n{hint}" if hint else ""),
                                                    session.current(), image):
-                if sent:  # Hermes has it now (in its session history); don't send it again
-                    del aside[:len(sent)]
-                    sent = []
                 reply += delta
                 hub.publish("transcript.delta", delta=delta)
                 yield delta
         except hermes.HermesError as e:
             hub.publish("transcript.error", error=str(e))
             raise
+        journal.mark([i for i, _ in sent])  # only now: a turn cut off midway may not have reached Hermes's history
         hub.publish("transcript.done", text=reply)
 
     async def fast_lane(text: str, follow_up: bool) -> dict | None:
@@ -165,13 +233,16 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         intent = intents.match(text)
         if not intent:
             return None
-        hub.publish("transcript.user", text=text)
         try:
             res = await intents.run(intent, spotify=spotify, weather=weather, publish=hub.publish, follow_up=follow_up,
                                     battery=hub.battery, cricket=match)
         except Exception:
             log.exception("fast-lane %s failed", intent[0])
             res = {"say": "That didn't work.", "end": True}
+        res["kind"] = intent[0]  # for the log line
+        if res.get("handoff"):
+            return res  # Hermes answers it, and converse() shows it in the transcript
+        hub.publish("transcript.user", text=text)
         hub.publish("transcript.done", text=res.get("say") or "Done.")
         if intent[0] != "end":
             remember(text, res.get("say") or f"done ({intent[0]})")
@@ -284,33 +355,97 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                     return
                 if len(text) < 2:
                     log.info("voice turn=%s no speech", turn)
+                    voice_log(turn, heard=text, lane="none", ms=ms())
                     yield line(type="end", no_speech=True)
                     return
                 yield line(type="heard", text="What's this?" if image else text)
-                if not image and (res := await fast_lane(text, follow_up)) is not None:
-                    log.info("voice turn=%s lane=fast at=%dms", turn, ms())
+                hint = ""
+                res = None if image else await fast_lane(text, follow_up)
+                if res is not None and res.get("handoff"):  # the desk couldn't do it alone: Zoro takes over
+                    log.info("voice turn=%s lane=fast kind=%s handoff", turn, res.get("kind"))
+                    yield say(res["handoff"])
+                    hint = ("[Spotify's search is rate limited right now, so spotify_search_play won't work. "
+                            "Find the song's open.spotify.com link with web search and play it with spotify_play_link.]")
+                    res = None
+                if not follow_up:
+                    recent.clear()  # a new conversation
+                if res is not None:
+                    log.info("voice turn=%s lane=fast kind=%s at=%dms", turn, res.get("kind"), ms())
                     split = Sentences()
                     for piece in split.feed(res.get("say", "") + " ") + split.flush():
                         yield say(piece)
                     yield line(type="done", reply=res.get("say", ""), earcon=bool(res.get("earcon")), end=res["end"],
                                **({"action": res["action"]} if res.get("action") else {}))
                     log.info("voice turn=%s done=%dms", turn, ms())
+                    voice_log(turn, heard=text, lane="fast", kind=res.get("kind"), said=res.get("say", ""), ms=ms())
+                    recent.append(f"Devesh: {text} | Zoro: {res.get('say') or 'done'}")
                     return
-                split, reply = Sentences(), ""
+                # Code decides first; the fast model only sees what code can't place (see router.py).
+                ack = ""
+                if not image and not hint:
+                    key = router.guard(text)
+                    if key and not follow_up:
+                        route = ("HERMES", key)
+                    else:  # follow-ups go through the router even on a guard hit: it may veto TV talk with IGNORE
+                        route = await router.route(http, env.get("ANTHROPIC_API_KEY", ""), text, follow_up=follow_up,
+                                                   recent=recent[-6:], memory=router.memory_text(env.get("MOGGR_HERMES_HOME")))
+                        if key and route[0] != "IGNORE":
+                            route = ("HERMES", key)
+                    log.info("voice turn=%s route=%s at=%dms", turn, " ".join(route[:2]), ms())
+                    if route[0] == "IGNORE":
+                        voice_log(turn, heard=text, lane="ignore", ms=ms())
+                        yield line(type="end", no_speech=True)
+                        return
+                    if route[0] == "UNCLEAR":
+                        unclear["streak"] += 1
+                        voice_log(turn, heard=text, lane="unclear", ms=ms())
+                        if unclear["streak"] > 1:  # twice in a row: stop asking
+                            unclear["streak"] = 0
+                            yield line(type="end", no_speech=True)
+                            return
+                        yield say("Sorry?")
+                        yield line(type="done", reply="Sorry?", end=False)
+                        return
+                    unclear["streak"] = 0
+                    if route[0] == "SELF":
+                        reply = route[2]
+                        split = Sentences(limit=2)
+                        for piece in split.feed(reply + " ") + split.flush():
+                            yield say(piece)
+                        hub.publish("transcript.user", text=text)
+                        hub.publish("transcript.done", text=reply)
+                        remember(text, reply)
+                        recent.append(f"Devesh: {text} | Zoro: {reply}")
+                        yield line(type="done", reply=reply, end=False)
+                        voice_log(turn, heard=text, lane="self", category=route[1], said=reply, ms=ms())
+                        return
+                    ack = router.ACKS[route[1]]
+                    if ack:
+                        yield say(ack)  # pre-synthesized: plays at once while Hermes works
+                hints = [h for h in (hint, VOICE_RULES, f'[The desk already said "{ack}" aloud. Start with the answer.]' if ack
+                                     else "") if h]
+                split, reply, first = Sentences(limit=2), "", None
                 try:
-                    async for delta in converse(text, image):
+                    async for delta in converse(text, image, "\n".join(hints)):
                         if not reply:
-                            log.info("voice turn=%s lane=hermes first_text=%dms", turn, ms())
+                            first = ms()
+                            log.info("voice turn=%s lane=hermes first_text=%dms", turn, first)
                         reply += delta
                         for piece in split.feed(delta):
                             yield say(piece)
-                except hermes.HermesError:
+                except hermes.HermesError as e:
+                    voice_log(turn, heard=text, lane="hermes", error=str(e), ms=ms())
                     yield line(type="error", error="Zoro didn't answer")
                     return
                 for piece in split.flush():
                     yield say(piece)
+                if split.more:
+                    yield say("More on screen.")
                 yield line(type="done", reply=reply, end=False)
                 log.info("voice turn=%s done=%dms", turn, ms())
+                recent.append(f"Devesh: {text} | Zoro: {reply[:200]}")
+                voice_log(turn, heard="What's this? (photo)" if image else text, lane="hermes", ack=ack, said=reply,
+                          first_text_ms=first, ms=ms())
         except GeneratorExit:  # you interrupted: nobody will fetch the rest
             for piece in said:
                 if hit := early.pop(piece, None):
@@ -327,6 +462,10 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         if path.startswith("/mcp"):
             given = request.headers.get("authorization", "")
             if not hmac.compare_digest(given, f"Bearer {mcp_token}"):
+                return JSONResponse({"error": "unauthorized"}, 401)
+        elif path.startswith("/mac/"):
+            given = request.headers.get("authorization", "")
+            if not mac_token or not hmac.compare_digest(given, f"Bearer {mac_token}"):
                 return JSONResponse({"error": "unauthorized"}, 401)
         elif path not in PUBLIC and not auth.valid_token(request.cookies.get(COOKIE)):
             if path == "/":
@@ -368,6 +507,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
 
     @app.post("/api/chat")
     async def chat(body: dict):
+        await make_way()
         text = str(body.get("text", "")).strip()[:2000]
         if not text:
             return JSONResponse({"error": "empty"}, 400)
@@ -388,6 +528,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
 
     @app.post("/api/voice")
     async def voice_turn(request: Request, follow_up: bool = False):
+        await make_way()
         """Raw audio body (webm/opus) -> NDJSON stream. The deck fetches /api/speak for each "say" as it arrives."""
         t, turn = time.perf_counter(), turn_id(request)
         audio = await request.body()
@@ -423,21 +564,31 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
 
     watched = {"at": 0.0}  # when a deck last asked for Spotify itself: it stops asking while hidden or asleep
 
-    async def spotify_push(every: float = 2.0, idle_after: float = 75.0):
-        """Watch Spotify here and push only real changes over /events, so the deck needn't poll every 2 s
-        (each poll woke the phone's Wi-Fi). Runs only while a deck is connected and has asked recently."""
-        last, last_at = None, 0.0
+    async def spotify_push(every: float = 1.0, idle_after: float = 75.0, playing_every: float = 10.0,
+                           idle_every: float = 60.0):
+        """Watch Spotify here and push only real changes over /events, so the deck needn't poll.
+        Runs only while a deck is connected and has asked recently. With the Mac helper online it does nothing (the
+        helper pushes). Otherwise it asks the Web API every 10 s while playing and every 60 s when not: polling every
+        2 s all day got the app blocked by Spotify for ~5 hours on 2026-11-14."""
+        last, last_at, next_at = None, 0.0, 0.0
         while True:
             await asyncio.sleep(every)
-            if not hub.listening or time.monotonic() - watched["at"] > idle_after:
-                last = None  # resync with a full push when a deck is back
+            if not hub.listening or time.monotonic() - watched["at"] > idle_after or (spotify.mac and spotify.mac.online()):
+                last, next_at = None, 0.0  # resync with a full push when a deck is back or the Mac goes away
+                continue
+            if time.monotonic() < next_at:
                 continue
             try:
                 body = await current_spotify()
             except Exception:
                 log.exception("spotify push failed")
+                next_at = time.monotonic() + idle_every
                 continue
             now = time.monotonic()
+            np = body.get("now") or {}
+            left = (np.get("duration_ms", 0) - np.get("progress_ms", 0)) / 1000 + 1 if np.get("is_playing") else idle_every
+            next_at = now + (body["retry_after"] if body.get("kind") == "rate_limited" and body.get("retry_after")
+                             else min(playing_every if np.get("is_playing") else idle_every, max(1.0, left)))
             if changed(last, body, (now - last_at) * 1000):
                 hub.publish("spotify", **body)
             last, last_at = body, now  # compare each poll with the one before, so drift never adds up to a "seek"
@@ -457,7 +608,57 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     @app.get("/api/spotify")
     async def spotify_state():
         watched["at"] = time.monotonic()
+        if spotify.mac and spotify.mac.online():
+            return {"connected": True, "now": spotify.mac.now_playing()}
         return await current_spotify()
+
+    @app.post("/mac/state")
+    async def mac_state(body: dict):
+        """The Mac helper: what's playing on the Mac changed (or a heartbeat)."""
+        keep = {k: body[k] for k in ("title", "artist", "album", "app", "playing", "duration", "elapsed", "art_id", "uri",
+                                     "volume", "shuffle", "repeat", "site")
+                if k in body and isinstance(body[k], (str, int, float, bool))}
+        state = {k: v[:300] if isinstance(v, str) else v for k, v in keep.items()}
+        state["brand"] = await brand_marks.lookup(state.get("site"), state.get("app"))
+        spotify.mac.update(state)
+        hub.publish("spotify", connected=True, now=spotify.mac.now_playing())
+        return {"ok": True}
+
+    @app.post("/mac/art")
+    async def mac_art(request: Request, id: str):
+        """The Mac helper: the picture behind an art_id (a YouTube thumbnail, an album cover), sent once."""
+        mime = request.headers.get("content-type", "")
+        data = await request.body()
+        if not ART_ID.fullmatch(id) or mime not in ("image/jpeg", "image/png", "image/webp") or not 0 < len(data) <= 1_000_000:
+            return JSONResponse({"error": "bad artwork"}, 400)
+        spotify.mac.put_art(id, mime, data)
+        if spotify.mac.state.get("art_id") == id:  # the song it belongs to is showing: give the deck its picture
+            hub.publish("spotify", connected=True, now=spotify.mac.now_playing())
+        return {"ok": True}
+
+    @app.get("/api/mac/art/{art_id}")
+    async def mac_art_get(art_id: str):
+        got = spotify.mac.arts.get(art_id) if spotify.mac else None
+        if not got:
+            return JSONResponse({"error": "no such artwork"}, 404)
+        return Response(got[1], media_type=got[0], headers={"Cache-Control": "private, max-age=86400, immutable"})
+
+    @app.get("/api/mac/logo/{slug}.svg")
+    async def mac_logo(slug: str):
+        svg = await brand_marks.svg(slug)
+        if svg is None:
+            return JSONResponse({"error": "no such logo"}, 404)
+        return Response(svg, media_type="image/svg+xml", headers={  # used as a CSS mask only: never let it run script
+            "Cache-Control": "private, max-age=604800", "Content-Security-Policy": "default-src 'none'; sandbox"})
+
+    @app.get("/api/mac/recent")
+    async def mac_recent():
+        return {"items": spotify.mac.recent if spotify.mac else []}
+
+    @app.get("/mac/commands")
+    async def mac_commands(wait: float = 25):
+        """The Mac helper's long-poll for playback commands."""
+        return await spotify.mac.take(max(0.0, min(wait, 30.0)))
 
     app.state.spotify_push, app.state.watched = spotify_push, watched  # for tests
 

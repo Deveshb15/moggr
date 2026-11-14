@@ -1,7 +1,7 @@
 import { h, html, icons } from "../lib/icons.js";
 import { SKINS, put } from "../lib/skins.js";
 import { LOCAL_TZ, WORLD, offsetMinutes, zoneParts } from "../lib/time.js";
-import { batteryLabel, meetingLabel, progressMs, spotifyView, state, subscribe } from "../store.js";
+import { artMode, batteryLabel, meetingLabel, playerLine, progressMs, spotifyView, state, subscribe } from "../store.js";
 import { focusStatus } from "./focus.js";
 import { transport } from "./music.js";
 import { wxIcon } from "./weather.js";
@@ -64,10 +64,10 @@ export function mount(el) {
     viewState = view.state;
     // the card is for a song; with nothing to show (or Spotify not connected) the tiles take the whole column
     card.hidden = !np?.title;
-    root.classList.toggle("playing", !!np?.is_playing && !!np?.art);
     put(title, np?.title || "");
-    put(artist, view.message || np?.artist || "");
-    if (np?.art) { if (art.src !== np.art) art.src = np.art; } else art.removeAttribute("src");
+    put(artist, view.message || playerLine(np));
+    const cover = artMode(np) === "art" ? np.art : null; // Netflix's card is its colour, not Brave's icon
+    if (cover) { if (art.getAttribute("src") !== cover) art.src = cover; } else art.removeAttribute("src");
     tr.update(np);
     // never "nothing playing": say what you can start instead
     const n = s.playlists?.length;

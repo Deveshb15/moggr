@@ -95,8 +95,8 @@ def match(text: str) -> tuple | None:
         return ("louder", STEP)
     if re.fullmatch(r"(quieter|softer|turn it down|volume down|turn down( the)? (music|volume)|turn( the)? (music|volume) down)", t):
         return ("quieter", STEP)
-    if m := re.fullmatch(r"(start|begin|stop|end|cancel|reset|pause|resume) (a |the |my )?(focus|focus session|focus timer|timer|deep work)( for " + _MIN + r" minutes?| for " + _MIN + r")?", t):
-        op = {"begin": "start", "end": "stop", "cancel": "stop", "reset": "stop", "resume": "start"}.get(m[1], m[1])
+    if m := re.fullmatch(r"(start|begin|set|stop|end|cancel|reset|pause|resume) (a |the |my )?(focus|focus session|focus timer|timer|deep work)( for " + _MIN + r" minutes?| for " + _MIN + r")?", t):
+        op = {"begin": "start", "set": "start", "end": "stop", "cancel": "stop", "reset": "stop", "resume": "start"}.get(m[1], m[1])
         return ("focus", (op, _minutes(m[5] or m[6]) if op == "start" else None))
     if m := re.fullmatch(r"(start )?(a |an )?" + _MIN + r" minutes? (focus|timer|focus session)", t):
         return ("focus", ("start", _minutes(m[3])))
@@ -166,7 +166,12 @@ async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, batt
             await spotify.nudge_volume(arg if kind == "louder" else -arg)
             return {"earcon": True, "end": True}
         if kind == "play":
-            return {"say": f"Playing {await spotify.play_query(arg)}.", "end": True}
+            try:
+                return {"say": f"Playing {await spotify.play_query(arg)}.", "end": True}
+            except SpotifyError as e:
+                if e.kind == "rate_limited":  # Spotify's search is blocked: Zoro finds the song's link on the web
+                    return {"handoff": "Spotify's search is down, so I'm finding it another way.", "end": False}
+                raise
         if kind == "open":
             publish("deck.command", action="open", app=arg)
             return {"earcon": True, "end": True}

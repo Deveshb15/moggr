@@ -29,9 +29,11 @@ export function relLabel(mins) {
 /** Comparable calendar-day number, so month and year boundaries compare correctly. */
 export const dayKey = (p) => p.year * 10000 + p.month * 100 + p.day;
 export const isNight =(hour) => hour < 6 || hour >= 18;
-/** Which face family an hour gets, like HomeView faces that wake and wind down with the house. */
+/** Devesh sleeps from 3 am to 9 am: no cover colours and nothing read aloud then. */
+export const asleep = (hour) => hour >= 3 && hour < 9;
+/** Which face family an hour gets. His day starts at 9 am; from 9 pm until then the deck shows the night face. */
 export const partOfDay = (hour) =>
-  hour < 5 ? "night" : hour < 9 ? "dawn" : hour < 13 ? "day" : hour < 17 ? "afternoon" : hour < 21 ? "dusk" : "night";
+  hour < 9 ? "night" : hour < 11 ? "dawn" : hour < 13 ? "day" : hour < 17 ? "afternoon" : hour < 21 ? "dusk" : "night";
 export const hhmm = (d = new Date()) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 const NS = "http://www.w3.org/2000/svg";

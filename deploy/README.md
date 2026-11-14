@@ -187,3 +187,18 @@ Breakdown after the fix (Home, 1 min each): about 12 mA for the wake word (284 �
 - **Hinglish**: `gpt-transcribe` with `languages=[en]` transcribed two Hinglish test sentences correctly, but in Devanagari ("Zoro, कल सुबह नौ बजे … रिमाइंडर सेट कर दो"). Hermes understands that, but the desk voice can't read Devanagari, so `SOUL.md` now says to answer Hinglish in Latin letters (backup `SOUL.md.bak-hinglish`). Fast-lane commands stay English-only.
 
 Not built: the photo-frame face (you said to stop adding), ringing the phone (your call), and Kite, Swiggy, wearable and smart home (they need your accounts or hardware).
+
+## Mac music helper (2026-11-14, plan `docs/plans/2026-11-14-004-*`)
+
+Why: on 2026-11-14 Spotify blocked the app for about 5 hours (HTTP 429) because the server polled `/me/player` every 2 s. Playback now goes through a helper on Devesh's Mac, and the Web API is used only for search, playlists, queue and likes.
+
+- **Helper** (`mac/helper/zoro_mac.py`, standard-library Python on `/usr/bin/python3`): LaunchAgent `dev.moggr.zoro-mac`, files in `~/Library/Application Support/Zoro/` (`config.json` is 0600 and holds the server URL and `MOGGR_MAC_TOKEN`). It only connects out. Install or update: `printf %s "$TOKEN" | mac/helper/install.sh https://moggr.example.com` (without a token on stdin it keeps the config). Remove: `launchctl bootout gui/$(id -u)/dev.moggr.zoro-mac` and delete the plist.
+- **Now playing**: `mac/nowplaying` (our own Objective-C library, loaded into `/usr/bin/perl` because macOS 15.4+ only lets Apple-entitled programs use MediaRemote). `stream` prints a line when macOS says something changed; the helper posts it to `/mac/state`, plus a full read every 30 s. Works for any app (Spotify, a YouTube or Netflix tab).
+- **Commands** (allow-list in `command_argv`): play, pause, toggle, next, previous through MediaRemote; for Spotify also play a `spotify:` URI (opens Spotify if closed), volume, seek, shuffle, repeat through its AppleScript. The helper long-polls `/mac/commands`; commands older than 60 s are dropped.
+- **Artwork and brands**: the helper uploads each artwork once (`/mac/art`, kept in memory, resent after a server restart). For browsers it asks the browser which tab is playing and sends only the host; `server/moggr/brands.py` maps it to a Simple Icons logo and colour (pinned version, cached in `$MOGGR_DATA/brands`). Netflix gives no artwork, so the deck shows its logo and takes its red.
+- **Server**: `MOGGR_MAC_TOKEN` in moggr `.env` turns on `/mac/*` (bearer-checked like `/mcp`). While the helper is online (seen within 40 s) `Spotify.now_playing/play/control` go to the Mac. Offline, the push loop asks the Web API every 10 s while playing and every 60 s otherwise. `--timeout-graceful-shutdown 5` in the unit keeps restarts at 2 s despite held connections.
+- **"Play X" during a Spotify block**: the fast lane hands over to Hermes, which finds the track's `open.spotify.com` link by web search and plays it with `spotify_play_link`.
+
+### Deck changes that came with it
+- **Music**: one top row (source eyebrow, icon actions), a title fitted to the largest size that fills the column, controls on the art's bottom edge; search takes the whole screen (playlists and recents before typing, two-column results with kind chips). Other apps than Spotify show only previous, play and next.
+- **Themes** (`deck/lib/faces.js`, chosen by Devesh): cream 9-11, brights 11-13, duoCream and duoLemon 13-17, nine evening themes 17-21, "candle" 21-09. Covers still colour Home and Music while playing until 03:00; 03:00-09:00 he sleeps (candle only, nothing read aloud).

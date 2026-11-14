@@ -1,15 +1,12 @@
 // Faces, after Apple HomeView: every screen sits on one flat colour and is inked in that colour's own tones.
 // Pure functions only (no DOM), so contrast and the schedule are tested in Node. The shell writes tokens() onto <body>.
-import { partOfDay } from "./time.js";
+import { asleep, partOfDay } from "./time.js";
 
 // face: the background. ink: the giant numerals (≥3:1). text: labels and body copy (≥4.5:1); defaults to ink.
 // accent: HomeView's second ink — a luminous tint for highlights (today, ticks, location arrows, big labels). Decorative.
 export const FACES = {
   // Paper: pale paper with one strong ink. Early morning.
   cream: { face: "#f3ede2", ink: "#e0542e", text: "#a3351a", accent: "#86b4e6" },
-  blush: { face: "#f4d9cf", ink: "#8a2d1c", accent: "#e8846b" },
-  sage: { face: "#dde5d2", ink: "#2c4a28", accent: "#93bf6e" },
-  powder: { face: "#d9e6f4", ink: "#1b3c6c", accent: "#7ea6dc" },
   // HomeView brights. Midday.
   coral: { face: "#c9452a", ink: "#ffe9df", text: "#ffffff", accent: "#ffb196" },
   sky: { face: "#5c9fe6", ink: "#0c2240", accent: "#d8ecff" },
@@ -17,23 +14,27 @@ export const FACES = {
   lemon: { face: "#f6d64a", ink: "#3a2c00", accent: "#fff5c2" },
   // Duo: a face, a contrasting ink, and a third hue. Afternoon.
   duoCream: { face: "#f1ebdf", ink: "#e24c25", text: "#a3351a", accent: "#7fb2e5" },
-  duoNavy: { face: "#13244f", ink: "#ff7a5c", accent: "#ffd166" },
   duoLemon: { face: "#f6d64a", ink: "#2149c4", accent: "#ff7a5c" },
-  duoLime: { face: "#111111", ink: "#c8f43a", accent: "#f2f2f2" },
-  // Jewel: deep faces, pastel ink. Evening.
-  forest: { face: "#12372a", ink: "#a6e8bb", accent: "#d6f77a" },
-  navy: { face: "#10224a", ink: "#a4c6ff", accent: "#6f9bff" },
-  oxblood: { face: "#4a1519", ink: "#ffb4a4", accent: "#ff7d66" },
-  plum: { face: "#2e1838", ink: "#e9b9f4", accent: "#c97be6" },
-  // Bedside: moonlight — a dim blue-grey on blue-black, quiet enough for a dark room.
-  night: { face: "#05070d", ink: "#9fb0d4", accent: "#56637f" },
+  // Evening (5 pm to 3 am, most of Devesh's working day): bright faces and pale papers with one bold ink. He picked
+  // these on 2026-11-14; the dark jewel tones they replace felt murky.
+  cobalt: { face: "#2a4fe0", ink: "#f6f1e4", text: "#ffffff", accent: "#ffd84a" },
+  grape: { face: "#7250ee", ink: "#fff3d6", text: "#ffffff", accent: "#ffd166" },
+  bubblegum: { face: "#f37bab", ink: "#5c0f33", accent: "#ffe0ec" },
+  butter: { face: "#f5e6a8", ink: "#1f6b45", accent: "#ff8a5c" },
+  lilac: { face: "#e9defa", ink: "#6a3df0", text: "#4a22c4", accent: "#ff9a76" },
+  peach: { face: "#ffd3b5", ink: "#c8371f", text: "#8f2412", accent: "#7fb2e5" },
+  duoCobalt: { face: "#f1ebdf", ink: "#2149c4", accent: "#ff7a5c" },
+  raspberry: { face: "#cf2f63", ink: "#ffe6ee", text: "#ffffff", accent: "#ffb3c9" },
+  lime: { face: "#c8f43a", ink: "#17300a", accent: "#ff5a36" }, // (white highlights vanish on lime)
+  // Bedside: candle. Dim warm cream on warm black, quiet enough for a dark room while he sleeps.
+  night: { face: "#0b0906", ink: "#cdbf9c", accent: "#7d7257" },
 };
 
 export const FAMILIES = {
-  dawn: ["cream", "blush", "sage", "powder"],
+  dawn: ["cream"],
   day: ["coral", "sky", "mint", "lemon"],
-  afternoon: ["duoCream", "duoNavy", "duoLemon", "duoLime"],
-  dusk: ["forest", "navy", "oxblood", "plum"],
+  afternoon: ["duoCream", "duoLemon"],
+  dusk: ["cobalt", "butter", "grape", "peach", "lime", "raspberry", "lilac", "bubblegum", "duoCobalt"], // dark and light alternate
   night: ["night"],
 };
 
@@ -68,7 +69,7 @@ export function tokens(f) {
   // floating surfaces (voice pill, banner, toast): the face pushed dark enough for white text at 7:1
   let deep = mix(f.face, "#000000", dark ? 0.3 : 0.5);
   for (let t = 0.5; contrast(deep, "#ffffff") < 7 && t < 0.95; t += 0.05) deep = mix(f.face, "#000000", t);
-  if (night) deep = "#141a2a";
+  if (night) deep = "#1c1812";
   const accent = f.accent || mix(f.face, "#ffffff", 0.55); // cover faces: a luminous tint of the face
   const edge = night ? f.ink : "#ffffff";
   return {
@@ -125,6 +126,14 @@ export function faceFromPixels(data) {
   return { face, ink };
 }
 
+/** A face from one brand colour ("E50914"): Netflix's red, YouTube's, … Same rules as a cover's colour. */
+export function faceFromHex(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return faceFromPixels(new Uint8ClampedArray(Array(16).fill([n >> 16, (n >> 8) & 255, n & 255, 255]).flat()));
+}
+
 function hue(r, g, b, mx, mn) {
   if (mx === mn) return 0;
   const d = mx - mn;
@@ -133,11 +142,12 @@ function hue(r, g, b, mx, mn) {
 }
 
 /**
- * The face to show. Night always wins (bedside); otherwise Home and Music take the cover's colour while music plays.
+ * The face to show. Home and Music take the cover's colour while music plays, also on the night face in the evening
+ * (he works until 3 am). Only while he sleeps does the night face beat everything.
  * coverFace: a face from faceFromPixels, or null when the art couldn't be read.
  */
 export function resolveFace({ date = new Date(), route = "home", playing = false, coverFace = null } = {}) {
   const s = scheduledFace(date);
-  if (s.slot !== "night" && playing && coverFace && (route === "home" || route === "music")) return { key: `cover:${coverFace.face}`, face: coverFace };
+  if (!asleep(date.getHours()) && playing && coverFace && (route === "home" || route === "music")) return { key: `cover:${coverFace.face}`, face: coverFace };
   return { key: s.name, face: FACES[s.name] };
 }

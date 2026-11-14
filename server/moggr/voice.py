@@ -15,7 +15,10 @@ MAX_SPOKEN = 700  # characters; long answers stay on screen, only the start is r
 CHUNK = 160       # characters per synthesized piece; Kokoro runs ~2.4x real time on 4 vCPU
 # Biases Whisper toward the names it hears most here (otherwise "Zoro" comes out as "Zorro").
 VOCAB = "Zoro, Spotify, lo-fi, Mumbai, Bangalore."
-KEYWORDS = ["Zoro", "Spotify", "lo-fi", "Mumbai", "Bangalore", "focus"]
+KEYWORDS = ["Zoro", "Spotify", "lo-fi", "Mumbai", "Bangalore", "Bengaluru", "focus", "AQI", "Hermes"]
+# Context for gpt-transcribe: who is speaking and about what, so Indian English and desk words come out right.
+STT_PROMPT = ("Devesh in Bengaluru talking to the desk assistant Zoro. Indian English, sometimes Hinglish. "
+              "Topics: music, cricket, AQI, weather, meetings, reminders, notes.")
 HINT_WORDS = set(re.findall(r"[a-z]+", " ".join(KEYWORDS).lower() + " " + VOCAB.lower()))
 OPENAI_STT = "https://api.openai.com/v1/audio/transcriptions"
 
@@ -51,25 +54,71 @@ def speakable(text: str) -> str:
     return t
 
 
+# Chat-window habits that don't belong in a spoken answer: a greeting or opener at the start, an offer or sign-off.
+FILLER_START = re.compile(r"^(?:(?:hey|hi|hello)(?: there)?(?: devesh)?[,!.]\s+|devesh,\s+|(?:sure|okay|ok|alright|got it|"
+                          r"great question|of course|absolutely|let me check(?: that)?)[!.,]\s*)", re.I)
+OFFER = re.compile(r"^(?:anything else\??|is there anything else\b.*|let me know if\b.*|want me to (?:do|help with) anything "
+                   r"else\b.*|(?:how|what) (?:else )?can i (?:help|do for you)\b.*|need anything else\??|(?:have a (?:great|good|nice) (?:day|night|evening)|take care|bye|goodbye)\b.*)$", re.I)
+
+
 class Sentences:
-    """Turns Hermes's streamed text into speakable pieces the moment each sentence is complete."""
-    def __init__(self):
+    """Turns Hermes's streamed text into speakable pieces the moment each sentence is complete.
+    `limit`: speak at most that many sentences (the rest stays on screen). The last slot waits for the end, so a
+    question Hermes ends with is always the one spoken; `more` then says whether anything was left unsaid."""
+    def __init__(self, limit: int | None = None):
         self.buf, self.spoken = "", 0
+        self.limit, self.count, self.held, self.trimmed, self.more = limit, 0, None, False, False
 
     def feed(self, delta: str) -> list[str]:
         self.buf += delta
-        parts = re.split(r"(?<=[^\d\s][.!?])\s+|\n+", self.buf)  # not after "1." in a numbered list
+        parts = []
+        for p in re.split(r"(?<=[.!?])\s+|\n+", self.buf):
+            # "Three facts: 1." is a list number, not a sentence end ("Standup at 10." is one): keep it with what follows
+            if parts and re.search(r"(^|[:\n]\s*)\d{1,2}\.$", parts[-1]):
+                parts[-1] += " " + p
+            else:
+                parts.append(p)
         self.buf = parts.pop()  # the unfinished sentence waits for more text
-        return self._emit(parts)
+        if not parts and not self.spoken and (m := re.match(r"(.{15,60}?[,:;—])\s+(?=\S)", self.buf)):
+            self.buf = self.buf[m.end():]  # the opening clause is complete: start talking before the sentence ends
+            return self._pieces([self._clean(m[1])])
+        return self._pieces(self._sentences(parts))
 
     def flush(self) -> list[str]:
         parts, self.buf = [self.buf], ""
-        return self._emit(parts)
+        out = self._sentences(parts)
+        if self.held:
+            out.append(self.held)
+        self.more = self.trimmed and not (self.held or "").endswith("?")
+        self.held = None
+        return self._pieces(out)
 
-    def _emit(self, parts: list[str]) -> list[str]:
+    def _clean(self, text: str) -> str:
+        s = cut = speakable(text)
+        while not self.spoken and not self.count and (m := FILLER_START.match(cut)):
+            cut = cut[m.end():]  # "Sure! Hey Devesh, it's 32 degrees." -> "It's 32 degrees."
+        return cut[:1].upper() + cut[1:] if cut != s else s
+
+    def _sentences(self, parts: list[str]) -> list[str]:
         out = []
         for p in parts:
-            s = speakable(p)
+            s = self._clean(p)
+            if not s or OFFER.match(s):
+                continue
+            self.count += 1
+            if self.limit is None or self.count < self.limit:
+                out.append(s)
+            elif self.count == self.limit:
+                self.held = s  # the last spoken slot: a question may still come
+            else:
+                self.trimmed = True
+                if s.endswith("?"):
+                    self.held = s  # Hermes asked something: that's what must be heard
+        return out
+
+    def _pieces(self, sentences: list[str]) -> list[str]:
+        out = []
+        for s in sentences:
             if not s or self.spoken >= MAX_SPOKEN:  # long answers stay on screen; only the start is read aloud
                 continue
             if len(s) > CHUNK * 2:  # /api/speak's limit
@@ -98,7 +147,7 @@ async def transcribe_cloud(http, key: str, audio: bytes, timeout: float = 3.0, c
     """OpenAI gpt-transcribe: ~4x faster than Whisper on the droplet's CPU. Raises on any failure."""
     wav = ctype.startswith("audio/wav")
     r = await http.post(OPENAI_STT, headers={"Authorization": f"Bearer {key}"}, timeout=timeout,
-                        data={"model": "gpt-transcribe", "languages[]": ["en"], "keywords[]": KEYWORDS},
+                        data={"model": "gpt-transcribe", "languages[]": ["en"], "keywords[]": KEYWORDS, "prompt": STT_PROMPT},
                         files={"file": ("turn.wav" if wav else "turn.webm", audio, "audio/wav" if wav else "audio/webm")})
     r.raise_for_status()
     return clean_transcript(r.json().get("text", "").strip())

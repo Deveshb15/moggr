@@ -250,26 +250,30 @@ img { display: block; }
 .pl-blank svg { width: 26px; height: 26px; }
 .pl:active img { opacity: 0.7; }
 .pl-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Music with no song: HomeView's media face without media. The eyebrow sits top-left, the poster (a compressed headline,
+   one sentence, the actions) bottom-left, the playlists in a two-row shelf on the right. No playlists: the poster grows. */
 .music-idle { height: 100%; }
-.idle-body { height: 100%; display: flex; flex-direction: column; gap: 22px; }
-.idle-actions { display: flex; gap: 10px; }
-.idle-head .btn-primary { margin-top: 12px; }
-.music-connect { height: 100%; display: grid; place-items: center start; }
-.idle-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; }
-.idle-title { font-family: var(--num); font-variation-settings: "wdth" 40, "opsz" 72; font-weight: 800; font-size: 46px; line-height: 0.95; text-transform: uppercase; color: var(--ink); margin-top: 8px; }
-.idle-sub { color: var(--soft); font-size: 16px; margin-top: 6px; }
-.btn-ghost { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px 10px 12px; border-radius: 999px; background: var(--tile); box-shadow: var(--ring); font-size: 14px; font-weight: 600; flex: none; }
+.idle-body { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; }
+.idle-text { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+.idle-title { font-family: var(--num); font-weight: 760; font-variation-settings: "wdth" 25, "opsz" 144; font-size: 64px; line-height: 0.88;
+  text-transform: uppercase; word-spacing: -0.12em; color: var(--ink); text-wrap: balance; }
+.flex .idle-title { font-size: 92px; }
+.bare .idle-body { grid-template-columns: minmax(0, 1fr); }
+.flex .bare .idle-title { font-size: 128px; }
+.idle-sub { color: var(--soft); font-size: 18px; font-weight: 500; margin-top: 12px; max-width: 34ch; text-wrap: pretty; }
+.idle-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.idle-actions .btn-primary { padding: 12px 22px; font-size: 15px; }
+.btn-ghost { display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px 12px 14px; border-radius: 999px; background: var(--tile); box-shadow: var(--ring), var(--shadow); font-size: 15px; font-weight: 600; flex: none; }
 .btn-ghost:active { background: var(--press); }
 .btn-ghost svg { width: 18px; height: 18px; }
-.idle-shelf { flex: 1; min-height: 0; display: flex; gap: 16px; overflow-x: auto; scrollbar-width: none; align-items: flex-start; }
-.pl-lg { flex: none; width: 168px; display: flex; flex-direction: column; gap: 10px; text-align: left; }
-.pl-lg img, .pl-lg .pl-blank { width: 168px; height: 168px; border-radius: 14px; object-fit: cover; background: var(--tile); display: grid; place-items: center; color: var(--soft); box-shadow: 0 0 0 4px var(--matte); }
-.pl-lg:active img { opacity: 0.7; }
-.pl-lg .pl-name { font-size: 14px; margin-top: 4px; }
-.connect { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; color: var(--soft); max-width: 34ch; }
-.connect svg { width: 30px; height: 30px; color: var(--ink); margin-bottom: 6px; }
-.connect-title { color: var(--text); font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
-.connect .btn-primary { margin-top: 10px; }
+.idle-shelf { width: 296px; display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, auto); grid-auto-columns: 140px; gap: 14px 16px;
+  align-content: center; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x mandatory; }
+.bare .idle-shelf { display: none; }
+.pl-lg { display: flex; flex-direction: column; gap: 8px; text-align: left; min-width: 0; scroll-snap-align: start; }
+.pl-lg img, .pl-lg .pl-blank { width: 140px; height: 140px; border-radius: 14px; object-fit: cover; background: var(--tile); display: grid; place-items: center; color: var(--soft); box-shadow: var(--ring), var(--shadow); }
+.pl-lg img { box-shadow: 0 0 0 3px var(--matte), var(--shadow); }
+.pl-lg:active img, .pl-lg:active .pl-blank { opacity: 0.7; }
+.pl-lg .pl-name { font-size: 15px; }
 
 /* ---------- clock skins ---------- */
 .clockapp { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; place-items: center; touch-action: pan-y; padding: 22px 28px 12px 8px; }

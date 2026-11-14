@@ -16,7 +16,7 @@ _LABELS = [
 
 
 def label(code: int) -> str:
-    return next((name for codes, name in _LABELS if code in codes), "—")
+    return next((name for codes, name in _LABELS if code in codes), "Unknown")
 
 
 def shape(raw: list[dict]) -> list[dict]:

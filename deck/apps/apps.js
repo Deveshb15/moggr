@@ -34,5 +34,5 @@ export function mount(el) {
     b.onpointerup = () => { if (held) { clearTimeout(held); launch(a.pkg); } };
     b.onpointerleave = () => clearTimeout(held);
     return b;
-  })), h("p", { className: "hint", textContent: "Long-press an app to pin it to the dock" }));
+  })), h("p", { className: "hint", textContent: "Long-press an app to pin it to the dock." }));
 }

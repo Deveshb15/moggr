@@ -23,10 +23,13 @@ test("zone offsets, including half-hour and DST", () => {
 test("labels relative to IST match the macOS widget", () => {
   const d = new Date("2026-11-10T10:00:00Z");
   const rel = (tz) => relLabel(offsetMinutes(tz, d) - offsetMinutes("Asia/Kolkata", d));
-  assert.equal(rel("Asia/Kolkata"), "+0HRS");
-  assert.equal(rel("America/New_York"), "−10:30");
-  assert.equal(rel("Europe/London"), "−5:30");
-  assert.equal(rel("Asia/Dubai"), "−1:30");
+  assert.equal(rel("Asia/Kolkata"), "Local time");
+  assert.equal(rel("America/New_York"), "10½ hrs behind");
+  assert.equal(rel("Europe/London"), "5½ hrs behind");
+  assert.equal(rel("Asia/Dubai"), "1½ hrs behind");
+  assert.equal(rel("Asia/Kathmandu"), "15 min ahead");
+  assert.equal(rel("Asia/Tokyo"), "3½ hrs ahead");
+  assert.equal(relLabel(60), "1 hr ahead");
 });
 
 test("day comparison survives month boundaries", () => {
@@ -317,7 +320,7 @@ test("Music and Home say what's actually wrong instead of \"Nothing playing\"", 
   // A poll that failed, and no answer for over 10 s: offline, with when it last heard back.
   const off = v({ connected: true, now: { title: "Song" } }, now - 11_000, 1);
   assert.equal(off.state, "offline");
-  assert.match(off.message, /^Offline · last update \d\d:\d\d$/);
+  assert.match(off.message, /^No connection since \d\d:\d\d\.$/);
   assert.equal(v({ connected: true, now: { title: "Song" } }, now - 5_000, 1).state, "playing"); // one blip isn't offline
 });
 

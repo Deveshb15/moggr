@@ -428,7 +428,7 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
         followUp = true;         // otherwise keep listening for a follow-up
       }
     } catch (e) {
-      caption = e?.name === "NotAllowedError" ? "Microphone is blocked" : "Voice failed — try again";
+      caption = e?.name === "NotAllowedError" ? "Microphone is blocked" : "Voice failed. Try again.";
     } finally {
       set("idle", { caption });
       ducking?.then(() => post("/api/unduck").catch(() => {})); // after the duck lands, or a quick cancel leaves music down

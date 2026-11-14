@@ -380,7 +380,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             now = await spotify.now_playing()
             if now is None and await spotify.no_device():
                 return {"connected": True, "now": None, **SpotifyError(
-                    "No Spotify device found — open Spotify on a speaker or the Mac", "no_device").body()}
+                    "No Spotify device found. Open Spotify on the Mac or a speaker.", "no_device").body()}
             return {"connected": True, "now": now}
         except SpotifyError as e:
             return {"connected": True, **e.body()}

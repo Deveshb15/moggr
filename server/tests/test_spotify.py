@@ -88,7 +88,7 @@ def test_play_track_uses_uris(tmp_path):
 
 def test_no_devices_gives_readable_error(tmp_path):
     sp, _ = make(tmp_path, {("GET", "/v1/me/player/devices"): httpx.Response(200, json={"devices": []})})
-    with pytest.raises(SpotifyError, match="open Spotify on the Mac"):
+    with pytest.raises(SpotifyError, match="Open Spotify on the Mac"):
         asyncio.run(sp.control("play"))
 
 

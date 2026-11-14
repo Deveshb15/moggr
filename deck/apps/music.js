@@ -44,13 +44,9 @@ export function transport({ big = false, extras = true } = {}) {
   };
 }
 
-export function connectPrompt() {
-  return h("div", { className: "connect" },
-    html(icons.headphones),
-    h("p", { className: "connect-title", textContent: "Connect Spotify" }),
-    h("p", { textContent: "Log in with your email and password to control music on your Mac." }),
-    h("a", { className: "btn-primary", href: "/spotify/login", textContent: "Connect" }));
-}
+/** Music's headline for each state when no song is up (the line under it comes from spotifyView). */
+const IDLE = { idle: "Play something", connect: "Connect Spotify", reconnect: "Reconnect Spotify", busy: "Hold on",
+  no_device: "No speaker", offline: "Offline", error: "Not now" };
 
 /** Playlist covers you can tap to start; used by the player shelf and the empty state. */
 export function playlistCards(list, cls) {
@@ -119,22 +115,19 @@ export function mount(el) {
   const right = h("div", { className: "m-right" }, banner, meta);
   const player = h("div", { className: "music" }, art, right);
 
-  // ---- nothing playing: no empty art box or dead controls, just ways to start something ----
+  // ---- no song: a poster in the corner (what's up, in one line) and the playlists to start one; no dead controls ----
   const idleShelf = h("div", { className: "idle-shelf" });
+  const idleTitle = h("div", { className: "idle-title" });
   const idleSub = h("div", { className: "idle-sub", role: "status" });
-  const idleReconnect = h("a", { className: "btn-primary", href: "/spotify/login", textContent: "Reconnect Spotify", hidden: true });
+  const idleLink = h("a", { className: "btn-primary", href: "/spotify/login" });
   const idleSearch = h("button", { className: "btn-ghost" }, html(icons.search), "Search");
-  const idleHead = h("div", { className: "idle-head" },
-    h("div", {},
-      h("div", { className: "mono dim", textContent: "Music" }),
-      h("div", { className: "idle-title", textContent: "Nothing playing" }),
-      idleSub, idleReconnect),
-    h("div", { className: "idle-actions" }, idleSearch,
-      h("button", { className: "btn-ghost", onclick: () => voice.talk() }, html(icons.mic), "Ask Zoro")));
-  const idleBody = h("div", { className: "idle-body" }, idleHead, idleShelf);
+  const idleAsk = h("button", { className: "btn-ghost", onclick: () => voice.talk() }, html(icons.mic), "Ask Zoro");
+  const idleText = h("div", { className: "idle-text" },
+    h("div", { className: "eyebrow", textContent: "Music" }),
+    h("div", { className: "idle-poster" }, idleTitle, idleSub, h("div", { className: "idle-actions" }, idleLink, idleSearch, idleAsk)));
+  const idleBody = h("div", { className: "idle-body" }, idleText, idleShelf);
   const idle = h("div", { className: "music-idle", hidden: true }, idleBody);
-  const connect = h("div", { className: "music-connect", hidden: true }, connectPrompt());
-  el.append(player, idle, connect);
+  el.append(player, idle);
 
   // ---- shelf: swipe it down (or tap the toggle) to hide it; the song then sits centred beside the art ----
   // Transforms only, so the motion stays on the GPU: the shelf slides out while the whole block shifts down by half its
@@ -323,7 +316,7 @@ export function mount(el) {
       const j = await r.json();
       if (open !== p) return;
       if (!r.ok) return say(p.body, j.error || "Couldn't list speakers");
-      if (!j.devices.length) return say(p.body, "No speakers found — open Spotify on one");
+      if (!j.devices.length) return say(p.body, "No speakers found. Open Spotify on one.");
       p.body.replaceChildren(...j.devices.map((d) => {
         const b = h("button", { className: `row${d.is_active ? " current" : ""}`, disabled: d.restricted, onclick: async () => {
           if (await spotifyDo("transfer", { value: d.id, name: d.name })) p.close();
@@ -342,7 +335,7 @@ export function mount(el) {
     like.classList.toggle("on", liked);
     like.classList.toggle("needs", likeScope);
     like.ariaPressed = String(liked);
-    like.ariaLabel = likeScope ? "Like — reconnect Spotify first" : liked ? "Remove from Liked Songs" : "Add to Liked Songs";
+    like.ariaLabel = likeScope ? "Like (reconnect Spotify first)" : liked ? "Remove from Liked Songs" : "Add to Liked Songs";
   };
   async function checkLike(uri) {
     likeUri = uri; liked = false; paintLike();
@@ -392,15 +385,10 @@ export function mount(el) {
   function render(s) {
     const view = spotifyView(s.spotify, s.spotifyOkAt, s.spotifyFails);
     viewState = view.state;
-    if (view.state === "connect") {
-      closeOpen?.();
-      player.hidden = idle.hidden = true; connect.hidden = false;
-      return;
-    }
-    connect.hidden = true;
     const np = s.spotify?.now;
-    const playing = !!np?.title;
-    if (open && playing !== !player.hidden) closeOpen(); // the panel's host is about to swap
+    const connect = view.state === "connect";
+    const playing = !connect && !!np?.title;
+    if (open && (connect || playing !== !player.hidden)) closeOpen(); // the panel's host is about to swap
     player.hidden = !playing;
     idle.hidden = playing;
     open?.box.classList.toggle("blocked", view.state !== "playing" && view.state !== "idle");
@@ -408,19 +396,20 @@ export function mount(el) {
     const key = s.playlists.map((p) => p.uri).join();
     if (!playing) {
       wasPlaying = false;
-      idleSub.textContent = view.message || "Pick a playlist — it plays on your Mac.";
-      idleReconnect.hidden = view.action !== "reconnect";
-      if (key !== idleKey) {
-        idleKey = key;
-        idleShelf.replaceChildren(...(s.playlists.length ? playlistCards(s.playlists, "pl-lg")
-          : [h("div", { className: "empty", textContent: "Your playlists will show up here." })]));
-      }
+      idleTitle.textContent = IDLE[view.state] || IDLE.idle;
+      idleSub.textContent = view.message || "Pick a playlist. It plays on your Mac.";
+      idleLink.hidden = !connect && view.action !== "reconnect";
+      idleLink.textContent = connect ? "Connect" : "Reconnect";
+      idleSearch.hidden = idleAsk.hidden = connect;
+      const lists = connect ? [] : s.playlists;
+      idle.classList.toggle("bare", !lists.length); // no playlists yet: the poster takes the whole screen
+      if (key + connect !== idleKey) { idleKey = key + connect; idleShelf.replaceChildren(...playlistCards(lists, "pl-lg")); }
       return;
     }
     paintBanner(view);
     title.textContent = np.title;
     artist.textContent = np.artist || "";
-    next.textContent = s.nextSong ? `Next: ${s.nextSong.name}${s.nextSong.sub ? ` — ${s.nextSong.sub}` : ""}` : "";
+    next.textContent = s.nextSong ? `Next: ${s.nextSong.name}${s.nextSong.sub ? ` · ${s.nextSong.sub}` : ""}` : "";
     deviceName.textContent = np.device?.name || "Choose speaker";
     if (np.art) { if (art.src !== np.art) art.src = np.art; } else art.removeAttribute("src");
     tr.update(np);

@@ -51,7 +51,7 @@ export function mount(el) {
   return subscribe((s) => {
     const v = s.voice.state;
     setEyes(mark, eyesState(v, s.busy));
-    status.textContent = { listening: "Listening…", thinking: "Thinking…", speaking: "Speaking — tap to stop" }[v]
+    status.textContent = { listening: "Listening…", thinking: "Thinking…", speaking: "Tap to stop" }[v]
       || (s.busy ? "Thinking…" : "Say “Hey Zoro” or tap me");
     // Rebuild the transcript only when it changed, not on every Spotify poll.
     const t = s.transcript, key = `${t.length}|${t[0]?.text}|${t.at(-1)?.role}|${t.at(-1)?.text}`;

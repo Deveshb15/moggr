@@ -95,11 +95,11 @@ class Spotify:
         r = await self._c.post(f"{ACCOUNTS}/api/token", data=form, timeout=10,
                                headers={"Authorization": f"Basic {basic}"})
         if r.status_code in (400, 401):  # invalid_grant: the refresh token was revoked
-            raise SpotifyError("Spotify login expired — reconnect Spotify on the deck", "expired")
+            raise SpotifyError("Spotify login expired. Reconnect Spotify on the deck.", "expired")
         if r.status_code == 429:
-            raise SpotifyError("Spotify is busy — trying again shortly", "rate_limited", _retry_after(r))
+            raise SpotifyError("Spotify is busy. Trying again shortly.", "rate_limited", _retry_after(r))
         if r.status_code != 200:
-            raise SpotifyError("Couldn't reach Spotify's sign-in — trying again shortly")
+            raise SpotifyError("Couldn't reach Spotify's sign-in. Trying again shortly.")
         return r.json()
 
     def _store(self, refresh: str) -> None:
@@ -117,7 +117,7 @@ class Spotify:
 
     async def _token(self, force: bool = False) -> str:
         if not self.connected:
-            raise SpotifyError("Spotify isn't connected yet — tap Connect Spotify on the deck")
+            raise SpotifyError("Spotify isn't connected yet. Tap Connect Spotify on the deck.")
         if force or not self._access or time.time() > self._expires:
             refresh = json.loads(self._file.read_text())["refresh_token"]
             self._set_access(await self._token_request({"grant_type": "refresh_token",
@@ -127,7 +127,7 @@ class Spotify:
     async def api(self, method: str, path: str, **kw) -> httpx.Response:
         wait = self._limited_until - time.time()
         if wait > 0:  # every caller (deck, voice, agent) waits out a rate limit here, without calling Spotify
-            raise SpotifyError("Spotify is busy — trying again shortly", "rate_limited", int(wait) + 1)
+            raise SpotifyError("Spotify is busy. Trying again shortly.", "rate_limited", int(wait) + 1)
         for attempt in (0, 1):
             headers = {"Authorization": f"Bearer {await self._token(force=attempt == 1)}"}
             r = await self._c.request(method, f"{API}{path}", headers=headers, timeout=10, **kw)
@@ -136,13 +136,13 @@ class Spotify:
         if r.status_code == 429:
             wait = _retry_after(r)
             self._limited_until = time.time() + wait
-            raise SpotifyError(f"Spotify rate limit — try again in {wait}s", "rate_limited", wait)
+            raise SpotifyError(f"Spotify rate limit. Try again in {wait}s.", "rate_limited", wait)
         if r.status_code == 403:
             if "scope" in r.text.lower():
                 raise SpotifyError("Reconnect Spotify on the deck to allow this", "scope")
             raise SpotifyError("Spotify refused that action (needs Premium or isn't allowed)", "forbidden")
         if r.status_code == 404 and path.startswith("/me/player"):
-            raise SpotifyError("No Spotify device found — open Spotify on the Mac", "no_device")
+            raise SpotifyError("No Spotify device found. Open Spotify on the Mac.", "no_device")
         if r.status_code >= 400:
             raise SpotifyError(f"Spotify error {r.status_code}")
         return r
@@ -200,7 +200,7 @@ class Spotify:
                 or next((d for d in devices if self.device_name and d["name"].lower() == self.device_name), None)
                 or next((d for d in devices if d["type"] == "Computer"), None))
         if not pick:
-            raise SpotifyError("No Spotify device found — open Spotify on the Mac", "no_device")
+            raise SpotifyError("No Spotify device found. Open Spotify on the Mac.", "no_device")
         return pick
 
     async def play(self, uri: str | None = None, offset: str | None = None) -> None:
@@ -385,7 +385,7 @@ class Spotify:
         if idx is None:
             out["context"] = {"name": name, "uri": ctx["uri"], "rows": rows[:100], "current": None}
             if len(rows) >= 500:
-                out["note"] = "This playlist is long — showing its first songs"
+                out["note"] = "This playlist is long. Showing its first songs."
         else:
             out["context"] = {"name": name, "uri": ctx["uri"], "rows": rows[idx:idx + 100], "current": 0}
         return out

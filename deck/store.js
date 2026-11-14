@@ -64,12 +64,12 @@ const clock = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", 
  *  state: connect | reconnect | busy | no_device | error | offline | playing | idle (pure; tested).
  *  Offline needs a poll that actually failed: waiting out a rate limit or waking from hidden isn't offline. */
 export function spotifyView(s, okAt, fails = 0, now = Date.now()) {
-  if (s && !s.connected) return { state: "connect", message: "Connect Spotify to control music", action: null };
-  if (fails > 0 && okAt && now - okAt > OFFLINE_MS) return { state: "offline", message: `Offline · last update ${clock(okAt)}`, action: null };
+  if (s && !s.connected) return { state: "connect", message: "Log in once to play music on your Mac.", action: null };
+  if (fails > 0 && okAt && now - okAt > OFFLINE_MS) return { state: "offline", message: `No connection since ${clock(okAt)}.`, action: null };
   const kind = s?.kind;
   if (kind === "expired" || kind === "scope") return { state: "reconnect", message: s.error || "Reconnect Spotify", action: "reconnect" };
-  if (kind === "rate_limited") return { state: "busy", message: "Spotify is busy — retrying shortly", action: null };
-  if (kind === "no_device") return { state: "no_device", message: "Open Spotify on a speaker or the Mac", action: null };
+  if (kind === "rate_limited") return { state: "busy", message: "Spotify is busy. Trying again shortly.", action: null };
+  if (kind === "no_device") return { state: "no_device", message: "Open Spotify on the Mac or a speaker.", action: null };
   if (kind) return { state: "error", message: s.error || "Spotify error", action: null };
   return s?.now?.title ? { state: "playing", message: "", action: null } : { state: "idle", message: "", action: null };
 }
@@ -339,7 +339,7 @@ function connectEvents() {
       setTimeout(refreshSpotify, 1500);
     } else if (ev.type === "transcript.error") {
       state.busy = false;
-      push("error", "Hermes didn't answer — try again.");
+      push("error", "Zoro didn't answer. Try again.");
     } else if (ev.type === "deck.command") {
       return runCommand(ev);
     } else if (ev.type === "notify") {

@@ -154,5 +154,5 @@ async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, batt
         if kind == "battery":
             return {"say": spoken_battery(battery), "end": False}
     except SpotifyError as e:
-        return {"say": str(e).split(" — ")[0] + ".", "end": True}
+        return {"say": str(e).split(". ")[0].rstrip(".") + ".", "end": True}
     raise ValueError(f"unknown intent {kind}")

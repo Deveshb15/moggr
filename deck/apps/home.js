@@ -56,7 +56,7 @@ export function mount(el) {
     const c = s.weather?.cities?.[0];
     put(wxText, c ? `${c.temp}° ${c.city}` : "");
     if (c && c.label + c.is_day !== wxLabel) { wxLabel = c.label + c.is_day; wxIco.replaceChildren(html(wxIcon(c.label, c.is_day))); }
-    put(subs.weather, c ? `${c.temp}° · ${c.label}` : "—");
+    put(subs.weather, c ? `${c.temp}° · ${c.label}` : "");
     const np = s.spotify?.now;
     const view = spotifyView(s.spotify, s.spotifyOkAt, s.spotifyFails);
     viewState = view.state;
@@ -67,7 +67,10 @@ export function mount(el) {
     put(artist, view.message || np?.artist || "");
     if (np?.art) { if (art.src !== np.art) art.src = np.art; } else art.removeAttribute("src");
     tr.update(np);
-    put(subs.music, np?.title ? (np.is_playing ? "Playing" : "Paused") : view.state === "connect" ? "Connect Spotify" : "Nothing playing");
+    // never "nothing playing": say what you can start instead
+    const n = s.playlists?.length;
+    put(subs.music, view.state === "connect" ? "Connect Spotify" : np?.title ? (np.is_playing ? "Playing" : "Paused")
+      : n ? `${n} playlist${n > 1 ? "s" : ""}` : "Spotify");
     put(batt, s.battery ? batteryLabel(s.battery) : "");
     batt.classList.toggle("low", !!s.battery && !s.battery.charging && s.battery.level <= 0.2);
   };

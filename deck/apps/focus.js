@@ -8,7 +8,7 @@ const timer = { preset: 0, total: 25 * 60_000, endsAt: null, left: 25 * 60_000 }
 
 /** What Home's Focus tile shows: the time left while running, else the preset's length. */
 export const focusStatus = (now = Date.now()) =>
-  timer.endsAt != null ? `${Math.ceil(remaining(timer, now) / 60_000)} min left` : `${PRESETS[timer.preset].label} · ${PRESETS[timer.preset].min} min`;
+  timer.endsAt != null ? `${Math.ceil(remaining(timer, now) / 60_000)} min left` : `Ready · ${PRESETS[timer.preset].min} min`;
 
 /** Milliseconds left: counts down while running, frozen while paused. */
 export function remaining(t = timer, now = Date.now()) {

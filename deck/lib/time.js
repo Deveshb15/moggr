@@ -18,10 +18,12 @@ export function offsetMinutes(tz, d = new Date()) {
   return Math.round((asUtc - (d.getTime() - d.getMilliseconds())) / 60000);
 }
 
+/** How far a zone is from here, in words ("10½ hrs behind"), so it never reads as a clock time. */
 export function relLabel(mins) {
-  if (mins === 0) return "+0HRS";
-  const a = Math.abs(mins);
-  return `${mins < 0 ? "−" : "+"}${Math.floor(a / 60)}:${String(a % 60).padStart(2, "0")}`;
+  if (mins === 0) return "Local time";
+  const a = Math.abs(mins), hr = Math.floor(a / 60), mn = a % 60;
+  const size = !hr ? `${mn} min` : mn === 30 ? `${hr}½ hrs` : mn ? `${hr} hrs ${mn} min` : `${hr} ${hr === 1 ? "hr" : "hrs"}`;
+  return `${size} ${mins < 0 ? "behind" : "ahead"}`;
 }
 
 /** Comparable calendar-day number, so month and year boundaries compare correctly. */
@@ -91,7 +93,7 @@ export function worldClocks(size = "md") {
         const k = dayKey(zoneParts(it.tz, d));
         it.day.textContent = k === today ? "Today" : k > today ? "Tomorrow" : "Yesterday";
         const diff = offsetMinutes(it.tz, d) - local;
-        it.off.textContent = diff ? relLabel(diff) : "Local time";
+        it.off.textContent = relLabel(diff);
       }
     },
   };

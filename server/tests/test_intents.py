@@ -77,7 +77,7 @@ class FakeSpotify:
 
     async def control(self, action, value=None):
         if self.fail:
-            raise SpotifyError("No Spotify device found — open Spotify on the Mac")
+            raise SpotifyError("No Spotify device found. Open Spotify on the Mac.")
         self.calls.append(action)
 
     async def play_query(self, q):
@@ -124,7 +124,7 @@ def test_questions_are_spoken_and_keep_the_conversation_open():
 def test_stop_stays_quiet_when_spotify_is_offline():
     class Offline(FakeSpotify):
         async def now_playing(self):
-            raise SpotifyError("Spotify isn't connected yet — tap Connect Spotify on the deck")
+            raise SpotifyError("Spotify isn't connected yet. Tap Connect Spotify on the deck.")
     res, _, _ = run(("end", None), spotify=Offline())
     assert res == {"end": True}
 

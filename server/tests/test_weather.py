@@ -29,7 +29,7 @@ def test_shape_and_labels():
     assert got["cities"][1]["city"] == "Mumbai" and got["cities"][1]["label"] == "Rain"
     asyncio.run(w.get())
     assert len(calls) == 1  # second call served from cache
-    assert label(999) == "—"
+    assert label(999) == "Unknown"
 
 
 def test_failure_returns_last_good_value_as_stale():

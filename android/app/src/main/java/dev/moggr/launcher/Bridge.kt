@@ -86,6 +86,14 @@ class Bridge(private val ctx: Context, private val onScreen: (String) -> Unit = 
         onScreen(if (on) "idle" else "turn") // the screen stays on for the whole turn
     }
 
+    /** Like [listen], also while Zoro talks or thinks (`busy`), so "stop Zoro" and "Hey Zoro" can cut in. */
+    @JavascriptInterface
+    fun listenBusy(on: Boolean, busy: Boolean) {
+        if (!trusted) return
+        WakeWordService.requestListening(ctx, on, busy)
+        onScreen(if (on && !busy) "idle" else "turn")
+    }
+
     /** A wake turn's recording, as base64 WAV, once: the file is deleted on read. "" if there's none. */
     @JavascriptInterface
     fun readTurn(at: String): String {

@@ -1,1 +1,3 @@
 ▁HE Y ▁ Z OR O :1.5 #0.20 @HEY_ZORO
+▁ Z OR O :1.5 #0.20 @ZORO
+▁ST O P ▁ Z OR O :1.5 #0.20 @STOP_ZORO

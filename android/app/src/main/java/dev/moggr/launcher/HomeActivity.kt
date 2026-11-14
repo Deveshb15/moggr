@@ -150,6 +150,10 @@ class HomeActivity : Activity() {
                     else -> pendingTurn = js
                 }
             }
+            intent.action == WakeWordService.ACTION_STOP -> { // "stop Zoro" while Zoro talks or thinks
+                Log.i("moggr", "act stop pageReady=$pageReady")
+                if (pageReady && isOwnUrl(web.url)) web.evaluateJavascript("window.moggr && window.moggr.stop && window.moggr.stop()", null)
+            }
             intent.action == WakeWordService.ACTION_WAKE -> {
                 wakeAt = intent.getLongExtra(WakeWordService.EXTRA_AT, 0)
                 val locked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true

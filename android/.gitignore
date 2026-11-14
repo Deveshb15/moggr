@@ -6,3 +6,5 @@ app/libs/*.aar
 app/libs/.kws-fp32
 app/src/main/assets/kws/*.onnx
 app/src/main/assets/kws/tokens.txt
+app/src/main/assets/owner-kws/
+app/src/main/jniLibs/

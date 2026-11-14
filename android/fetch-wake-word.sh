@@ -24,4 +24,18 @@ if [ ! -e app/libs/.kws-fp32 ]; then
   rm -rf "$tmp"
   touch app/libs/.kws-fp32
 fi
+# The owner-trained wake model (OwnerWake) runs on onnxruntime-android's Java API, whose JNI glue asks for the
+# runtime's 1.28.0 symbols; the app's only runtime is sherpa's 1.28.2 (same C API 28), so relabel what it asks for.
+ORT=1.28.0
+ORT_SHA=f351a0638696f54b35184290dbc001d66daae17281ad0b548d2c70347d53b8a9
+JNI=app/src/main/jniLibs/arm64-v8a/libonnxruntime4j_jni.so
+if [ ! -s $JNI ]; then
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/ort.aar" https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ORT/onnxruntime-android-$ORT.aar
+  echo "$ORT_SHA  $tmp/ort.aar" | shasum -a 256 -c -
+  unzip -q -o "$tmp/ort.aar" jni/arm64-v8a/libonnxruntime4j_jni.so -d "$tmp"
+  mkdir -p "$(dirname $JNI)"
+  python3 patch-ort-jni.py "$tmp/jni/arm64-v8a/libonnxruntime4j_jni.so" $JNI VERS_1.28.0 VERS_1.28.2
+  rm -rf "$tmp"
+fi
 echo "wake word engine ready"

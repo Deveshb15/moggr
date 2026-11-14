@@ -256,7 +256,7 @@ img { display: block; }
 .idle-body { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; }
 .idle-text { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
 .idle-title { font-family: var(--num); font-weight: 760; font-variation-settings: "wdth" 25, "opsz" 144; font-size: 64px; line-height: 0.88;
-  text-transform: uppercase; word-spacing: -0.12em; color: var(--ink); text-wrap: balance; }
+  text-transform: uppercase; word-spacing: 0.02em; color: var(--ink); text-wrap: balance; }
 .flex .idle-title { font-size: 92px; }
 .bare .idle-body { grid-template-columns: minmax(0, 1fr); }
 .flex .bare .idle-title { font-size: 128px; }

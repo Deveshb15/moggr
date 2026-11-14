@@ -103,7 +103,7 @@ img { display: block; }
 .z-side .eyes { cursor: pointer; }
 
 /* floating layers sit on a deep tone of the face (no backdrop blur: they float over changing content) */
-.voice-pill { position: fixed; left: calc(50% + var(--dock) / 2); bottom: 18px; transform: translate(calc(-50% + var(--dx, 0px)), var(--dy, 0px)); touch-action: none; z-index: 8; display: flex; align-items: center; gap: 12px; max-width: min(640px, 70vw); padding: 8px 18px 8px 10px; border-radius: 999px; background: var(--deep); color: var(--on-deep); --eye: var(--on-deep); box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
+.voice-pill { position: fixed; left: calc(50% + var(--dock) / 2); bottom: 18px; transform: translate(calc(-50% + var(--dx, 0px)), var(--dy, 0px)); touch-action: none; z-index: 8; display: flex; align-items: center; gap: 12px; max-width: min(640px, 70vw); padding: 8px 20px 8px 10px; border-radius: 999px; background: var(--deep); color: var(--on-deep); --eye: var(--on-deep); box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); }
 .voice-pill .eyes { --s: 34px; }
 .notice { position: fixed; top: 14px; left: calc(50% + var(--dock) / 2); transform: translateX(-50%); z-index: 9; display: flex; align-items: center; gap: 12px; width: min(560px, 70vw); padding: 12px 16px 12px 12px; border-radius: 24px; background: var(--deep); color: var(--on-deep); --eye: var(--on-deep); box-shadow: 0 10px 30px rgb(0 0 0 / 0.25); text-align: left; animation: drop 0.35s ease-out; }
 .notice .mono { color: inherit; opacity: 0.7; }
@@ -111,6 +111,7 @@ img { display: block; }
 .notice-title { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notice-body { font-size: 14px; opacity: 0.8; margin-top: 1px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @keyframes drop { from { transform: translate(-50%, -24px); opacity: 0; } }
+/* one line: the few words being spoken now (captionParts keeps them short enough to fit) */
 .pill-text { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- home: giant time left with a complication in each corner; tiles (and a song card) right ---------- */

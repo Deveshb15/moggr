@@ -65,10 +65,15 @@ export const isLoud = (rms, floor) => rms > Math.max(VAD.minLevel, floor * VAD.s
  *  a turn) and then need several loud frames in a row — a click or a breath doesn't count. */
 export function levelTracker({ strict = false, seed = null } = {}) {
   const recent = [], quiet = [];
-  let floor = seed ?? 1, run = 0;
+  let floor = seed ?? 1, run = 0, liveAt = null;
   return {
     get floor() { return floor; },
     step(rms, elapsed) {
+      // Android's mic delivers exact zeros for its first ~0.4 s; learning the room from those set a floor of 0, so a
+      // follow-up took room noise for speech and recorded the full 15 s (measured on the Moto, every follow-up).
+      if (rms <= 0) return { loud: false, speech: false };
+      liveAt ??= elapsed;
+      elapsed -= liveAt;
       if (strict && elapsed < 300) {
         quiet.push(rms);
         floor = quiet.reduce((a, b) => a + b) / quiet.length;
@@ -102,6 +107,27 @@ export function bargeStep({ rms, echoFloor, loudSince, now }) {
   if (!loud) return { loudSince: null, barge: false };
   const since = loudSince ?? now;
   return { loudSince: since, barge: now - since >= BARGE.holdMs };
+}
+
+/** A sentence as one-line caption parts of at most about `max` characters, split evenly at word boundaries, so it
+ *  reads a few words at a time in step with the voice instead of ending in "…". */
+export function captionParts(text, max = 42) {
+  const n = Math.ceil(text.length / max), target = text.length / n, parts = [];
+  let cur = "";
+  for (const w of text.trim().split(/\s+/)) {
+    if (cur && parts.length < n - 1 && cur.length + 1 + w.length / 2 >= target) { parts.push(cur); cur = w; }
+    else cur = cur ? `${cur} ${w}` : w;
+  }
+  return cur ? [...parts, cur] : parts;
+}
+
+/** Which part is being spoken `t` seconds into `dur`, taking the speaking rate as even across the sentence. */
+export function partAt(parts, t, dur) {
+  if (!(dur > 0) || !Number.isFinite(dur)) return 0;
+  const total = parts.reduce((a, p) => a + p.length, 0);
+  let acc = 0;
+  for (let i = 0; i < parts.length; i++) if (t / dur < (acc += parts[i].length) / total) return i;
+  return parts.length - 1;
 }
 
 /** Parse a fetch body of newline-delimited JSON as it streams in. */
@@ -316,8 +342,7 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
       return record({ noSpeechTimeout: followUp ? FOLLOW_UP_MS : VAD.noSpeechTimeout, carry, strict: followUp, opened, mark });
     };
     let rec;
-    if (nativeAt) {
-      await beep(true); // over the phone's own recording; the server ignores it
+    if (nativeAt) { // the phone chimed the instant it heard "Hey Zoro" (played here it came late and cut the question)
       const n = await nativeRecord(nativeAt, mark);
       if (n.fallback) log(`native turn=${id} unreadable: web mic`);
       rec = n.fallback ? await webRecord() : { ...n, mic: { close() {}, level: () => 0 }, floor: lastFloor ?? VAD.minLevel };
@@ -346,21 +371,30 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
         if (ev.type === "heard") { mark("heard"); set("thinking", { heard: (heard = ev.text) }); }
         else if (ev.type === "say") {
           mark("say1");
-          pieces.push((synth = synth.then(() => speakPiece(ev.text, ctrl.signal, id)))); // queued behind the previous one
+          const text = ev.text;
+          synth = synth.then(() => speakPiece(text, ctrl.signal, id)); // queued behind the previous one
+          pieces.push(synth.then((audio) => ({ audio, text })));
           spoken += (spoken ? " " : "") + ev.text;
         }
         else result = ev;
       }
     })().catch(() => {}).finally(() => pieces.close());
 
+    let said = ""; // the caption on screen: the part of the sentence being spoken now
     for (let next; (next = await pieces.next()) && !by;) {
-      const audio = await next;
+      const { audio, text } = await next;
       if (!audio || by) continue;
       mark("tts1");
-      set("speaking", { heard, caption: spoken });
+      const parts = captionParts(text);
+      set("speaking", { heard, caption: (said = parts[0]) });
       const url = URL.createObjectURL(audio);
       player = new Audio(url);
       player.onplaying = () => { mark("play1"); barge?.playing(performance.now()); };
+      const p = player;
+      p.ontimeupdate = () => { // ~4 times a second: move on to the next part as the audio reaches it
+        const now = parts[partAt(parts, p.currentTime, p.duration)];
+        if (now !== said) set("speaking", { heard, caption: (said = now) });
+      };
       await new Promise((r) => { player.onended = player.onerror = r; player.play().catch(r); });
       URL.revokeObjectURL(url);
     }
@@ -371,11 +405,11 @@ export function createVoice({ post, onState, log = () => {}, native = null }) {
       try { return { carry: startRecorder(mic) }; } catch (e) { mic.close(); throw e; }
     }
     if (barge) mic.close();
-    if (by === "tap") return done("tap", { end: spoken });
+    if (by === "tap") return done("tap", { end: said || spoken });
     if (result.type === "end") return done("not-heard", { end: followUp ? "" : "Didn't catch that" });
     if (result.type !== "done") return done("error", { end: result.error || "Zoro didn't answer" });
     if (result.earcon) await beep(false);
-    const caption = result.reply?.trim() || spoken || "Done";
+    const caption = said || result.reply?.trim() || spoken || "Done"; // stays on the pill: the last words you heard
     return done("answered", result.end ? { end: caption } : { reply: caption });
   }
 

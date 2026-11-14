@@ -121,6 +121,21 @@ test("follow-ups still learn the room first and ignore a single click", async ()
   assert.equal(s.speech, true); // sustained voice opens it
 });
 
+test("a follow-up learns the room from live audio, not the mic's start-up zeros", async () => {
+  // Measured on the Moto: the follow-up mic gives exact zeros for ~400 ms, then the room at ~0.012-0.037.
+  // The floor came out 0, every frame counted as speech, and each follow-up recorded the full 15 s.
+  const { levelTracker } = await import("./lib/voice.js");
+  const f = levelTracker({ strict: true });
+  const room = [0.0253, 0.0266, 0.0252, 0.0385, 0.0346, 0.0339, 0.0368, 0.0309, 0.0192, 0.0121, 0.0137, 0.0246, 0.0175, 0.0292, 0.0084];
+  let t = 0;
+  for (let i = 0; i < 8; i++, t += 50) f.step(0, t);
+  for (const r of room) { assert.equal(f.step(r, t).speech, false); t += 50; }
+  assert.ok(f.floor > 0.02);
+  let s;
+  for (let i = 0; i < 3; i++, t += 50) s = f.step(0.12, t);
+  assert.equal(s.speech, true); // and you talking still opens it
+});
+
 test("calibration overrides only change known settings of the right type", async () => {
   const { tuned, VAD } = await import("./lib/voice.js");
   assert.deepEqual(tuned(VAD, undefined), VAD);
@@ -510,4 +525,20 @@ test("Home and Music take the cover's colour while playing, but never at night o
   assert.notEqual(resolveFace({ date: noon, route: "home", playing: false, coverFace: cover }).face, cover);
   assert.notEqual(resolveFace({ date: noon, route: "home", playing: true, coverFace: null }).face, cover);
   assert.equal(resolveFace({ date: late, route: "home", playing: true, coverFace: cover }).face, FACES.night);
+});
+
+test("a long sentence is captioned in even parts, in step with the audio", async () => {
+  const { captionParts, partAt } = await import("./lib/voice.js");
+  assert.deepEqual(captionParts("It's 29 degrees in Mumbai."), ["It's 29 degrees in Mumbai."]);
+  assert.deepEqual(captionParts("There's a new test for the splitting and timing, and all 42 deck tests pass."),
+    ["There's a new test for the splitting", "and timing, and all 42 deck tests pass."]);
+  const long = "Tomorrow in Bangalore it'll be partly cloudy with a high of 29 and a low of 18, and there's a small chance of rain in the evening, so carry an umbrella if you're heading out late.";
+  const parts = captionParts(long);
+  assert.equal(parts.length, 5);
+  assert.equal(parts.join(" "), long); // nothing dropped or cut
+  assert.ok(parts.every((p) => p.length <= 48 && p.length > 20)); // even, one line each, no stub at the end
+  assert.equal(partAt(parts, 0, 10), 0);
+  assert.equal(partAt(parts, 5, 10), 2); // halfway through the audio: the middle part
+  assert.equal(partAt(parts, 9.9, 10), 4);
+  assert.equal(partAt(parts, 1, NaN), 0); // duration unknown until the audio's metadata loads
 });

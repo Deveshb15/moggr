@@ -224,7 +224,10 @@ def test_a_wake_turn_drops_the_wake_phrase_but_other_turns_keep_their_words(make
 def test_strip_wake_handles_how_stt_spells_it():
     from moggr.voice import strip_wake
     for said in ["Hey Zoro, what time is it?", "hey zorro what time is it?", "Hi, Soro. What time is it?",
-                 "Zoro what time is it?", "  Hey, Zoro! What time is it?"]:
+                 "Zoro what time is it?", "  Hey, Zoro! What time is it?",
+                 # how STT writes the owner's own fast "Hey Zoro" (from his recordings)
+                 "Ezoro, what time is it?", "Hezoro what time is it", "Hezoral. What time is it?", "A zero, what time is it?",
+                 "Heyzoro what time is it"]:
         assert strip_wake(said).lower().startswith("what time is it"), said
     assert strip_wake("what time is it") == "what time is it"
     assert strip_wake("Hey there Zoro") == "Hey there Zoro"  # only a leading wake phrase goes

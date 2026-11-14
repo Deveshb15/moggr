@@ -86,7 +86,8 @@ class Sentences:
 
 
 # A wake turn the phone recorded itself starts with the wake phrase: "Hey Zoro, what time is it?"
-WAKE_PHRASE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay|a)\W+)?(?:zoro|zorro|soro|sorro|sorrow|zero)\b\W*", re.I)
+# Also the fused way the owner says it, as STT writes it from his recordings: "Ezoro", "Hezoro", "Hezoral", "Azero".
+WAKE_PHRASE = re.compile(r"^\W*(?:(?:hey|hi|hay|ok|okay|a|eh|he)\W+)?(?:h?[ae]y?)?(?:zoro|zorro|soro|sorro|sorrow|zero|zoral)\b\W*", re.I)
 
 
 def strip_wake(text: str) -> str:

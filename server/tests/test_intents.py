@@ -48,6 +48,28 @@ def test_clear_commands_match(said, expected):
 
 
 @pytest.mark.parametrize("said", [
+    "Stop it", "Stop listening", "Cancel that", "Forget it", "Shh", "Be quiet", "Shut up",
+    "No", "Nope", "Nah", "No thanks", "No thank you", "No, that's all", "Nothing", "Nothing right now",
+    "Nothing else, thanks", "I don't need anything right now", "I don't need anything", "Don't need anything else",
+    "I don't want anything", "I'm good", "I'm good, thanks", "I'm fine for now", "All good", "I'm done", "Done",
+    "That's all", "That's it, thanks", "That'll be all", "Not now", "Maybe later", "Thanks", "Thank you", "Thanks Zoro",
+    "Okay, bye", "Bye", "Goodbye", "Good night", "Go away", "Leave it", "Leave me alone", "Hey Zoro, never mind",
+    "Ezoro, I'm good.", "Hezoro, stop",
+])
+def test_dismissals_end_the_conversation(said):
+    # each of these used to go to Hermes, which answered and reopened "Listening…"
+    assert match(said) == ("end", None)
+
+
+@pytest.mark.parametrize("said", [
+    "No, play some jazz", "Thanks, what's the weather?", "I need a timer", "Not now, but remind me at five",
+    "Stop the music", "Why did you stop?", "I'm good at chess", "Nothing is working on my laptop",
+])
+def test_requests_that_start_like_a_dismissal_are_not_one(said):
+    assert match(said) != ("end", None)
+
+
+@pytest.mark.parametrize("said", [
     "Play something chill and open music",  # compound: Hermes
     "Why did you stop?",
     "Can you tell me about focus techniques?",

@@ -7,6 +7,8 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .voice import strip_wake
+
 # Spoken name -> deck app (deck/lib/route.js APP_NAMES).
 APPS = {
     "home": "home", "home screen": "home", "music": "music", "spotify": "music", "player": "music",
@@ -26,7 +28,17 @@ WORDS = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "twenty five": 25, "
          "forty five": 45, "fifty": 50, "sixty": 60, "an hour": 60, "one hour": 60, "half an hour": 30}
 STEP = 15  # volume change for "louder" / "quieter"
 
-_END = r"(ok |okay )?(stop|cancel|never ?mind|nothing|forget it|that'?s (all|it)|be quiet|quiet|shut up|enough|stop talking)"
+# Ways of saying "that's all, Zoro". Anything not matched goes to Hermes, which answers and reopens the follow-up, so
+# a missing dismissal feels like Zoro won't stop listening.
+_END = (r"((ok|okay|oh|um|uh|no|nah|nope) )*("
+        r"stop( it| talking| listening)?|cancel( that| it)?|never ?mind|forget (it|about it)|enough"
+        r"|(be )?quiet|shut up|sh+|shush|hush|silence"
+        r"|no|nope|nah|nothing( else)?|no thanks|no thank you"
+        r"|(i )?(don'?t|do not) (need|want) anything( else)?"
+        r"|(i'?m|i am|we'?re) (good|fine|done|ok|okay|all good|all set)|all good|all set|done"
+        r"|(that'?s|that is|that'?ll be) (all|it|enough|fine)|not now|(maybe )?later"
+        r"|thanks|thank you|thanks a lot|bye|bye bye|goodbye|good night|see you( later)?|go away|leave it|leave me alone"
+        r")( (for now|right now|now|at the moment|thanks|thank you|zoro|bye))*")
 _MIN = r"(\d{1,3}|" + "|".join(sorted(WORDS, key=len, reverse=True)) + r")"
 
 
@@ -41,7 +53,7 @@ def normalize(text: str) -> str:
     t = text.lower().replace("’", "'")
     t = re.sub(r"[^a-z0-9' ]+", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
-    t = re.sub(r"^((hey|hi|ok|okay) )?(zoro|zorro|soro)\b ?", "", t)  # the wake word often lands in the transcript
+    t = strip_wake(t)  # the wake word often lands in the transcript
     t = re.sub(r"^(please |can you |could you |would you )+", "", t)
     return re.sub(r" please$", "", t).strip()
 

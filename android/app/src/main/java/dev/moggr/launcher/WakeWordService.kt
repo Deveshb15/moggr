@@ -8,9 +8,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
@@ -28,6 +30,10 @@ private const val RATE = 16_000
 private const val CHUNK = 3_200 // 200 ms of audio per read
 private const val PREROLL = 2   // chunks from just before a sound, so the "Hey" of "Hey Zoro" isn't clipped
 private const val CLIP_PREROLL = 6 // 1.2 s before the hit go into a wake turn's recording: the wake phrase itself
+// During a long sound (people talking, TV) one stream that has run for seconds misses a "Hey Zoro" said into it: on the
+// same audio, offline, hits fell from ~75% to ~17% when the phrase came 1.4-3 s into the sound. So two streams take
+// turns restarting every RESTART chunks of sound (with the pre-roll), and the phrase always lands early in one of them.
+private const val RESTART = 6
 
 /** 16-bit PCM to the -1..1 floats the keyword spotter expects, written into [out] (no allocation per chunk). */
 fun pcmToFloat(buf: ShortArray, n: Int, out: FloatArray = FloatArray(n)): FloatArray {
@@ -126,26 +132,45 @@ fun keywordLineOk(line: String, tokens: Set<String>): Boolean = line.isNotBlank(
 /**
  * When a wake turn's recording ends, fed one 200 ms chunk level (PCM RMS) at a time: "wait", "done" (speech, then
  * [endSilenceMs] of quiet, or [maxMs]) or "none" (no speech within [noSpeechMs]). Mirrors the deck's `vadStep`.
- * Sound inside the first [chimeMs] can't start speech (that's the chime), but speech that carries on past it does.
+ * Right after the hit come the end of "Zoro" and the chime, which reaches the mic ~200-600 ms late (measured on the
+ * Moto), so nothing counts as your question until the first quiet chunk after [chimeMs]; sound that runs on unbroken
+ * past [runOnMs] is a question said in one breath with the wake word.
  */
 class TurnEndpointer(private val chunkMs: Int = 200, private val minLevel: Double = 131.0, private val startRatio: Double = 2.5,
                      private val endSilenceMs: Int = 600, private val noSpeechMs: Int = 6000, private val maxMs: Int = 15000,
-                     private val chimeMs: Int = 400) {
+                     private val chimeMs: Int = 400, private val runOnMs: Int = 1200) {
     var elapsed = 0
         private set
     var speechAt = -1
         private set
     private var lastLoud = 0
+    private var settled = false // the wake phrase's tail and the chime are over
 
     fun step(level: Double, floor: Double): String {
         elapsed += chunkMs
         val loud = level > maxOf(minLevel, if (floor.isNaN()) 0.0 else floor * startRatio)
+        if (!loud && elapsed > chimeMs) settled = true
         if (loud) {
             lastLoud = elapsed
-            if (speechAt < 0 && elapsed > chimeMs) speechAt = elapsed
+            if (speechAt < 0 && (settled || elapsed >= runOnMs)) speechAt = elapsed
         }
         if (speechAt < 0) return if (elapsed >= noSpeechMs) "none" else "wait"
         return if (elapsed >= maxMs || elapsed - lastLoud >= endSilenceMs) "done" else "wait"
+    }
+}
+
+/**
+ * The "I'm listening" chime (the deck's 660 -> 880 Hz sweep, ~180 ms), as 16-bit PCM. The phone plays it the moment
+ * the wake word fires (it reaches the mic ~200-600 ms later), and [TurnEndpointer] waits for it to pass. Played by the
+ * page it came even later, counted as the start of your question, and the recording ended before you spoke.
+ */
+fun chimePcm(rate: Int = 48_000): ShortArray {
+    var phase = 0.0
+    return ShortArray(rate * 2 / 10) { i ->
+        val t = i.toDouble() / rate
+        phase += 2 * Math.PI * (if (t < 0.12) 660 + 220 * t / 0.12 else 880.0) / rate
+        val env = if (t < 0.02) t / 0.02 else maxOf(0.0, 1 - (t - 0.02) / 0.16)
+        (Math.sin(phase) * env * 0.2 * 32767).toInt().toShort()
     }
 }
 
@@ -289,7 +314,9 @@ class WakeWordService : Service() {
     private fun loop() {
         val kws = spotter()
         Log.i("moggr", "kws model=fp32 keywords=" + keywords.ifEmpty { assets.open("kws/keywords.txt").bufferedReader().readText().trim() })
-        var stream = kws.createStream(keywords)
+        val streams = arrayOf(kws.createStream(keywords), kws.createStream(keywords))
+        fun fresh(j: Int) { streams[j].release(); streams[j] = kws.createStream(keywords) }
+        var soundChunks = 0 // chunks since the gate opened
         val buf = ShortArray(CHUNK)
         val ring = Array(PREROLL + 1) { FloatArray(CHUNK) } // the current chunk plus the pre-roll before it
         val clipRing = Array(CLIP_PREROLL) { ShortArray(CHUNK) } // raw audio before a hit, for the wake turn's recording
@@ -302,6 +329,7 @@ class WakeWordService : Service() {
         var retryMs = 1_000L
         val stats = KwsStats()
         var rec: AudioRecord? = null
+        var segAudio: ArrayList<ShortArray>? = null // debug only: this sound's audio, see dumpSeg
         while (running) {
             if (!listening && pausedTooLong(pausedAt, SystemClock.elapsedRealtime())) listening = true
             if (asleep || !listening) {
@@ -317,7 +345,7 @@ class WakeWordService : Service() {
                 }
                 r.startRecording()
                 rec = r
-                stream.release(); stream = kws.createStream(keywords) // fresh decoder state after a pause
+                fresh(0); fresh(1); soundChunks = 0 // fresh decoder state after a pause
                 gate.close(); unfed = 0; peak = 0.0; stats.segEnd(hit = false, quietly = true) // nothing stale reaches the new stream
                 logCapture(r)
             }
@@ -338,38 +366,56 @@ class WakeWordService : Service() {
             val wasOpen = gate.isOpen
             val open = gate.offer(level)
             stats.chunk(level, open, gate)
-            if (retune) { retune = false; stream.release(); stream = kws.createStream(keywords) }
+            if (open && !wasOpen) segAudio = if (debugDir.isDirectory)
+                ArrayList((minOf(clipFilled, PREROLL + 1) downTo 1).map { k -> clipRing[(clipSlot - k + clipRing.size) % clipRing.size].copyOf() })
+            else null
+            else if (open) segAudio?.takeIf { it.size < 40 }?.add(buf.copyOf())
+            if (retune) { retune = false; fresh(0); fresh(1); soundChunks = 0 }
             if (!open) {
                 if (wasOpen) { // gate closed without a hit: a "Hey Zoro" the spotter missed?
                     stats.segEnd(hit = false)
-                    // fresh stream: the spotter never sees the silence it skipped, so two sounds must not decode as one
-                    stream.release(); stream = kws.createStream(keywords)
+                    dumpSeg(segAudio, "miss", peak); segAudio = null
+                    // fresh streams: the spotter never sees the silence it skipped, so two sounds must not decode as one
+                    fresh(0); fresh(1); soundChunks = 0
                 }
                 unfed = minOf(unfed + 1, PREROLL); peak = 0.0; continue
             }
             peak = maxOf(peak, level)
-            // Just opened: feed the unseen pre-roll first, oldest to newest, then this chunk.
-            for (k in unfed downTo 0) stream.acceptWaveform(ring[(slot - k + ring.size) % ring.size], RATE)
+            if (soundChunks > 0 && soundChunks % RESTART == 0) { // one stream's turn to start over, from the pre-roll
+                val j = (soundChunks / RESTART) % 2
+                fresh(j)
+                for (k in PREROLL downTo 1) streams[j].acceptWaveform(ring[(slot - k + ring.size) % ring.size], RATE)
+            }
+            // Just opened: feed the unseen pre-roll first, oldest to newest; then (k = 0) this chunk.
+            for (k in unfed downTo 0) streams[0].acceptWaveform(ring[(slot - k + ring.size) % ring.size], RATE)
             unfed = 0
+            if (soundChunks >= RESTART) streams[1].acceptWaveform(ring[slot], RATE)
+            soundChunks++
             var hit = ""
             val t = System.nanoTime()
-            while (hit.isBlank() && kws.isReady(stream)) {
-                kws.decode(stream)
-                hit = kws.getResult(stream).keyword // must be read after every decode step, or it's lost
+            for (st in if (soundChunks > RESTART) streams else arrayOf(streams[0])) {
+                while (hit.isBlank() && kws.isReady(st)) {
+                    kws.decode(st)
+                    hit = kws.getResult(st).keyword // must be read after every decode step, or it's lost
+                }
             }
             stats.decodeNs += System.nanoTime() - t
             if (hit.isNotBlank()) {
                 val at = SystemClock.elapsedRealtime()
                 stats.segEnd(hit = true)
+                dumpSeg(segAudio, "hit", peak); segAudio = null
                 Log.i("moggr", "kws hit turn=w$at kw=$hit peak=${peak.toInt()} floor=${gate.floor.toInt()}")
-                kws.reset(stream)
+                chime()
                 wakeScreen()
                 startActivity(Intent(this, HomeActivity::class.java).setAction(ACTION_WAKE)
                     .putExtra(EXTRA_AT, at)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 // Keep recording straight into the question: no gap while the page would open its own mic.
                 val pre = (clipFilled downTo 1).map { k -> clipRing[(clipSlot - k + clipRing.size) % clipRing.size].copyOf() }
-                val outcome = captureTurn(rec, buf, pre, gate.floor, at)
+                // Right after a start the gate may not know the room yet (NaN): then the quietest moment just before
+                // "Hey Zoro" is the room, or room noise reads as your question and the turn records the full 15 s.
+                val floor = gate.floor.takeUnless { it.isNaN() } ?: pre.minOf { rms(it, it.size) }
+                val outcome = captureTurn(rec, buf, pre, floor, at)
                 setListening(false) // free the mic; the web shell turns us back on when the conversation ends
                 rec.release(); rec = null
                 clipFilled = 0
@@ -379,7 +425,7 @@ class WakeWordService : Service() {
             }
         }
         rec?.release()
-        stream.release()
+        streams.forEach { it.release() }
         kws.release()
     }
 
@@ -399,17 +445,20 @@ class WakeWordService : Service() {
         cancelTurn = false
         val chunks = ArrayList(pre)
         val ep = TurnEndpointer()
+        val levels = StringBuilder()
         var outcome = "none"
         while (running && !asleep) {
             if (cancelTurn) { outcome = "cancel"; break }
             val n = readChunk(rec, buf) { !asleep && !cancelTurn }
             if (n < CHUNK) { if (n < 0 || !cancelTurn) break else continue }
             chunks.add(buf.copyOf())
-            val step = ep.step(rms(buf, n), floor)
+            val level = rms(buf, n)
+            if (levels.length < 120) levels.append(level.toInt()).append(' ')
+            val step = ep.step(level, floor)
             if (step != "wait") { outcome = step; break }
         }
         if (outcome == "done") runCatching { turnFile(this, at).writeBytes(wavBytes(chunks)) }.onFailure { outcome = "none" }
-        Log.i("moggr", "kws capture turn=w$at outcome=$outcome dur=${ep.elapsed}ms speechAt=${ep.speechAt}ms pre=${pre.size}")
+        Log.i("moggr", "kws capture turn=w$at outcome=$outcome dur=${ep.elapsed}ms speechAt=${ep.speechAt}ms pre=${pre.size} floor=${floor.toInt()} levels=$levels")
         return outcome
     }
 
@@ -418,6 +467,32 @@ class WakeWordService : Service() {
         Log.i("moggr", "kws rec src=VOICE_RECOGNITION rate=$RATE session=${r.audioSessionId} agc=${AutomaticGainControl.isAvailable()}" +
             " ns=${NoiseSuppressor.isAvailable()} aec=${AcousticEchoCanceler.isAvailable()} unprocessed=$raw")
     }
+
+    private val debugDir by lazy { java.io.File(cacheDir, "kws-debug") }
+
+    /** Debug only, on when `adb shell run-as dev.moggr.launcher mkdir cache/kws-debug` exists: every sound the spotter
+     *  heard as a WAV named by result (hit/miss) and peak, for tuning the wake word on real audio. Keeps the newest 80. */
+    private fun dumpSeg(seg: List<ShortArray>?, result: String, peak: Double) {
+        if (seg.isNullOrEmpty()) return
+        runCatching {
+            java.io.File(debugDir, "${System.currentTimeMillis()}-$result-${peak.toInt()}.wav").writeBytes(wavBytes(seg))
+            debugDir.listFiles()?.sortedBy { it.name }?.dropLast(80)?.forEach { it.delete() }
+        }
+    }
+
+    /** Plays [chimePcm] without blocking (a static track starts in a few ms); released once it has finished. */
+    private fun chime() = runCatching {
+        val pcm = chimePcm()
+        val t = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA) // same volume as the deck's sounds
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48_000)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.size * 2).build()
+        t.write(pcm, 0, pcm.size)
+        t.play()
+        Thread { Thread.sleep(600); t.release() }.start()
+    }.onFailure { Log.w("moggr", "kws chime failed", it) }
 
     /** Lights the screen if it's off, so "Hey Zoro" works in the dark; it then follows moggr's own screen policy. */
     @Suppress("DEPRECATION") // ACQUIRE_CAUSES_WAKEUP still works on Android 12 and needs no device-admin rights

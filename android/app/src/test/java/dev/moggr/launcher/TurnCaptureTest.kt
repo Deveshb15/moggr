@@ -39,10 +39,22 @@ class TurnCaptureTest {
     }
 
     @Test
-    fun speechThatCarriesOnPastTheChimeCounts() {
+    fun aQuestionSaidInOneBreathWithTheWakeWordCounts() {
         val ep = TurnEndpointer()
-        assertEquals("done", run(ep, List(6) { loud } + List(5) { quiet }).first)
-        assertEquals(600, ep.speechAt) // first loud chunk after the 400 ms chime window
+        assertEquals("done", run(ep, List(8) { loud } + List(5) { quiet }).first)
+        assertEquals(1200, ep.speechAt) // unbroken sound past the run-on mark is speech
+    }
+
+    @Test
+    fun aLateChimeDoesNotEndTheTurnBeforeTheQuestion() {
+        // Measured on the Moto (kws capture levels, floor 203): the chime lands at 200-600 ms, then you pause and ask.
+        // This used to end as "done" at 1200 ms with only the chime recorded, and the server heard nothing.
+        val ep = TurnEndpointer()
+        val (s, at) = run(ep, listOf(244.0, 3837.0, 2570.0, 235.0, 212.0, 211.0, 230.0, 4619.0, 6900.0, 6568.0, 3578.0) +
+            List(5) { 220.0 }, floor = 203.0)
+        assertEquals("done", s)
+        assertEquals(1600, ep.speechAt)
+        assertEquals(2200 + 600, at)
     }
 
     @Test

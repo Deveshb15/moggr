@@ -145,9 +145,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             # meeting reminders: does nothing until Google is connected in Hermes (google_token.json)
             cals = [c.strip() for c in env.get("MOGGR_CALENDARS", "primary").split(",") if c.strip()]
             background(calendar.watch(Path(env["MOGGR_HERMES_HOME"]), cals, hub.publish, meeting_soon, state=meetings))
-        if env.get("MOGGR_CRICKET", "1") == "1":  # a big match's live score on the desk; India's wickets read aloud
-            background(scores.watch(http, hub.publish, lambda score: mcp_tools.notify(hub, "Wicket", scores.spoken(score)),
-                                     state=match))
+        if env.get("MOGGR_CRICKET", "1") == "1":  # a big match's live score on the desk, shown and never spoken
+            background(scores.watch(http, hub.publish, state=match, watching=lambda: hub.listening))
         async with mcp_app.router.lifespan_context(mcp_app):  # mounted sub-apps don't run their own lifespan
             yield
         for task in list(tasks):

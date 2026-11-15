@@ -9,13 +9,18 @@ Everything else (domestic and A-team cricket, women's and minor leagues, friendl
 """
 import asyncio
 import logging
+import random
 import re
+import time
 from functools import partial
 
 import httpx
 
 log = logging.getLogger("moggr.scores")
+# ESPN publishes no limits for these unofficial feeds, so: a full sweep a minute, and only the live match's feed
+# faster, and only while a deck is watching. Its edge caches them for 1-10 s, so faster than 10 s gains nothing.
 TICK = 60
+FAST = 10
 CRICKET = "https://site.web.api.espn.com/apis/v2/scoreboard/header?sport=cricket&lang=en&region=in"
 SITE = "https://site.api.espn.com/apis/site/v2/sports/"
 FOOTBALL = {"fifa.world": ("World Cup", False), "uefa.euro": ("Euros", False),  # league: (label, big clubs only)
@@ -49,7 +54,7 @@ def cricket(header: dict) -> list[dict]:
                                   "logo": t.get("logo"), "flag": bool(t.get("isNational")), "on": on})
                 short = "IPL" if ipl else re.sub(r"ICC |Men's |\s*\d{4}(/\d{2})?", "", name).strip() if icc else ""
                 title = re.sub(r"\s*\(.*?\)", "", e.get("title", ""))
-                out.append({"sport": "cricket", "rank": 0 if india else 1, "india": india, "teams": teams,
+                out.append({"sport": "cricket", "rank": 0 if india else 1, "teams": teams,
                             "eyebrow": " · ".join(x for x in (short, title, overs and f"{overs} ov",
                                                               target and f"target {target}") if x),
                             "line": " v ".join(" ".join(x for x in (t["name"], t["score"], "*" if t["on"] else "") if x)
@@ -93,32 +98,32 @@ SOURCES = [("cricket", CRICKET, cricket), ("f1", SITE + "racing/f1/scoreboard", 
            *[("football", f"{SITE}soccer/{lg}/scoreboard", partial(football, *how)) for lg, how in FOOTBALL.items()]]
 
 
-async def live(client: httpx.AsyncClient, last: dict | None = None) -> dict | None:
-    """The most important qualifying match on now, or None. A feed that fails keeps its last match on screen."""
+async def live(client: httpx.AsyncClient, last: dict | None = None, sources=SOURCES,
+               resting: dict | None = None) -> dict | None:
+    """The most important qualifying match on now, or None. A feed that fails once keeps its last match on screen.
+    A 403 or 429 rests that feed (resting: {url: (until, strikes)}): Retry-After, else 2, 4, 8 ... up to 30 minutes,
+    and while it rests its match is dropped rather than left up stale."""
+    resting = {} if resting is None else resting
     found, failed = [], set()
-    for sport, url, pick in SOURCES:
+    for sport, url, pick in sources:
+        if resting.get(url, (0, 0))[0] > time.monotonic():
+            continue
         try:
             r = await client.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code in (403, 429):
+                strikes, after = resting.get(url, (0, 0))[1] + 1, r.headers.get("retry-after", "")
+                wait = max(int(after) if after.isdigit() else 0, min(60 * 2 ** strikes, 1800))
+                resting[url] = (time.monotonic() + wait, strikes)
+                log.warning("%s scores: ESPN said %s, resting the feed %d s", sport, r.status_code, wait)
             r.raise_for_status()
-            found += pick(r.json())
+            resting.pop(url, None)
+            found += [{**m, "feed": url} for m in pick(r.json())]
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
             log.info("%s scores unavailable: %s", sport, type(e).__name__)
             failed.add(sport)
-    if last and last["sport"] in failed:
-        found.append(last)
+    if last and last["sport"] in failed and not last.get("kept"):  # one tick only, never a frozen score
+        found.append({**last, "kept": True})
     return min(found, key=lambda m: m["rank"], default=None)
-
-
-def wickets(title: str) -> dict[str, int]:
-    """Wickets per side: "India 245/6 * v Australia 301" -> {"India": 6, "Australia": 10} (ESPN writes all out as
-    plain runs)."""
-    out = {}
-    for part in title.replace("*", "").split(" v "):
-        name, scores = re.match(r"\s*(\D*?)\s*(\d.*)?$", part).groups()  # always matches; no score yet: None
-        if scores:  # Tests: "245/10 & 120/2" -> the current innings
-            found = re.findall(r"\d+/(\d+)", scores)
-            out[name] = int(found[-1]) if found else 10
-    return out
 
 
 def spoken(title: str) -> str:
@@ -127,21 +132,26 @@ def spoken(title: str) -> str:
     return " ".join(text.split()).replace(" v ", " versus ")
 
 
-async def watch(client: httpx.AsyncClient, publish, wicket, *, state: dict | None = None, sleep=asyncio.sleep,
-                ticks: int | None = None):
-    """Every TICK: publish the match worth showing (or none) to the deck, and call wicket(line) when India's match
-    loses one. state["score"]: the match as a sentence (or None), for "what's the score"."""
+async def watch(client: httpx.AsyncClient, publish, *, state: dict | None = None, watching=lambda: True,
+                sleep=asyncio.sleep, ticks: int | None = None):
+    """Publish the match worth showing (or none) to the deck. Every TICK all feeds; while a match is on and
+    watching() (a deck is connected), just its feed every FAST. The deck hears only changes, plus every sweep (so a
+    deck that reconnects catches up). Nothing is spoken. state["score"]: the match as a sentence, for "what's the
+    score"."""
     state = {} if state is None else state
     last: dict | None = None
+    since, resting = TICK, {}  # seconds since the last full sweep; feeds ESPN told to slow down
     while ticks is None or ticks > 0:
         try:  # one odd score must not stop the watcher for good
-            now = await live(client, last)
-            if (now and last and now.get("india") and last.get("india")
-                    and any(w > wickets(last["line"]).get(side, w) for side, w in wickets(now["line"]).items())):
-                wicket(now["line"])
-            publish("score", **({"match": now} if now else {}))
+            sweep = not last or since >= TICK
+            now = await live(client, last, SOURCES if sweep else [s for s in SOURCES if s[1] == last["feed"]], resting)
+            since = 0 if sweep else since
+            if sweep or now != last:
+                publish("score", **({"match": now} if now else {}))
             last, state["score"] = now, now and now["line"]
         except Exception:
             log.exception("scores tick failed")
         ticks = None if ticks is None else ticks - 1
-        await sleep(TICK)
+        wait = FAST if last and watching() else TICK
+        since += wait
+        await sleep(wait + random.uniform(0, 2))  # jitter, so the requests don't land on a fixed beat

@@ -38,10 +38,10 @@ def test_only_top_tier_cricket_qualifies():
     got = scores.cricket(feed)
     assert [m["eyebrow"] for m in got] == ["5th ODI · 37.3 ov", "IPL · Final · 18.2 ov", "T20 World Cup · Super 8 · 6 ov"]
     india = got[0]
-    assert india["rank"] == 0 and india["india"] and india["line"] == "India 168/8 * v New Zealand"
+    assert india["rank"] == 0 and india["line"] == "India 168/8 * v New Zealand"
     assert india["teams"][0] == {"name": "India", "abbr": "IND", "score": "168/8", "logo": "IND.png", "flag": True, "on": True}
     assert not got[1]["teams"][0]["flag"]  # an IPL crest is shown whole, not cropped like a flag
-    assert [m["rank"] for m in got[1:]] == [1, 1] and not got[1]["india"]
+    assert [m["rank"] for m in got[1:]] == [1, 1]
 
 
 def test_football_needs_a_big_tournament_or_two_big_clubs_and_f1_only_the_race():
@@ -67,35 +67,35 @@ def test_football_needs_a_big_tournament_or_two_big_clubs_and_f1_only_the_race()
     assert [(t["abbr"], t["logo"]) for t in m["teams"]] == [("Norris", "gbr.png"), ("Verstappen", None)]
 
 
-def test_wickets_and_spoken():
-    assert scores.wickets("India 245/6 * v Australia 301/10") == {"India": 6, "Australia": 10}
-    assert scores.wickets("England 301/10 & 120/2 * v India 400/10") == {"England": 2, "India": 10}
-    assert scores.wickets("India v Australia") == {}
-    assert scores.wickets("India 209 v New Zealand 29/1 *") == {"India": 10, "New Zealand": 1}  # all out: plain runs
-    assert scores.wickets("Hyderabad (India) 172/10 v Mumbai") == {"Hyderabad (India)": 10}
+def test_spoken():
     assert scores.spoken("India 245/6 * v Australia") == "India 245 for 6 versus Australia"
 
 
-def test_watch_speaks_once_per_india_wicket_and_keeps_the_last_match_when_a_feed_fails():
+def test_watch_rereads_only_the_live_feed_and_keeps_the_last_match_when_a_feed_fails():
     def odi(score):
         return header(("India tour of New Zealand", [match("5th ODI", [side("India", "IND", score, id=6), side("New Zealand", "NZ", id=5, order=2)], batting=6)]))
-    feeds = [odi("100/2 (20/50 ov)"), odi("104/3 (21/50 ov)"), None, odi("110/3 (23/50 ov)")]
+    feeds = [odi("100/2 (20/50 ov)"), odi("104/3 (21/50 ov)"), None, odi("110/3 (23/50 ov)"), None, None]
+    others, waits = [], []
 
     def handler(req):
         if "cricket" not in str(req.url):
+            others.append(req.url)
             return httpx.Response(200, json={"events": []})
         body = feeds.pop(0)
         return httpx.Response(500) if body is None else httpx.Response(200, json=body)
-    published, said, state = [], [], {}
+    published, state = [], {}
 
-    async def no_sleep(_):
-        pass
+    async def no_sleep(s):
+        waits.append(s)
     asyncio.run(scores.watch(httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-                             lambda t, **d: published.append(d), said.append, state=state, sleep=no_sleep, ticks=4))
-    assert said == ["India 104/3 * v New Zealand"]
-    assert [p["match"]["line"] for p in published] == ["India 100/2 * v New Zealand", "India 104/3 * v New Zealand",
-                                                       "India 104/3 * v New Zealand", "India 110/3 * v New Zealand"]
-    assert state["score"] == "India 110/3 * v New Zealand"
+                             lambda t, **d: published.append(d), state=state, sleep=no_sleep, ticks=6))
+    # the failed read keeps the match up and sends nothing new; once live, only cricket is re-read, every FAST
+    lines = [p.get("match", {}).get("line") for p in published]
+    # a second failure in a row drops the match instead of freezing it
+    assert lines == ["India 100/2 * v New Zealand", "India 104/3 * v New Zealand", "India 104/3 * v New Zealand",
+                     "India 110/3 * v New Zealand", "India 110/3 * v New Zealand", None]
+    assert len(others) == len(scores.SOURCES) - 1 and all(scores.FAST <= w <= scores.FAST + 2 for w in waits[:5])
+    assert state["score"] is None
 
 
 def test_india_cricket_beats_el_clasico_when_both_are_live():
@@ -124,7 +124,7 @@ def test_a_chase_shows_overs_and_target_not_the_raw_bracket():
     assert [t["score"] for t in m["teams"]] == ["209", "29/1"] and m["line"] == "India 209 v New Zealand 29/1 *"
 
 
-def test_watch_survives_an_all_out_score_across_ticks():
+def test_watch_survives_an_all_out_score_and_slows_down_when_no_deck_is_watching():
     def chase(nz):
         return header(("India tour of New Zealand", [match("5th ODI", [side("India", "IND", "209", id=6),
             side("New Zealand", "NZ", nz, id=5, order=2)], batting=5)]))
@@ -132,10 +132,28 @@ def test_watch_survives_an_all_out_score_across_ticks():
 
     def handler(req):
         return httpx.Response(200, json=feeds.pop(0) if "cricket" in str(req.url) else {"events": []})
-    published, said = [], []
+    published, waits = [], []
 
-    async def no_sleep(_):
-        pass
+    async def no_sleep(s):
+        waits.append(s)
     asyncio.run(scores.watch(httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-                             lambda t, **d: published.append(d), said.append, sleep=no_sleep, ticks=3))
-    assert len(published) == 3 and said == ["India 209 v New Zealand 31/2 *"]
+                             lambda t, **d: published.append(d), watching=lambda: False, sleep=no_sleep, ticks=3))
+    assert len(published) == 3 and all(w >= scores.TICK for w in waits)
+
+
+def test_a_429_rests_that_feed_and_drops_its_match_instead_of_showing_it_stale():
+    feed = header(("Pakistan tour of India", [match("1st ODI", [side("India", "IND", "120/2 (20/50 ov)", id=6), side("Pakistan", "PAK", id=7, order=2)], batting=6)]))
+    calls, answers = [], [httpx.Response(429, headers={"Retry-After": "300"})]
+
+    def handler(req):
+        calls.append(str(req.url))
+        return answers.pop(0) if answers else httpx.Response(200, json=feed)
+    resting, cricket = {}, [s for s in scores.SOURCES if s[0] == "cricket"]
+
+    async def go(last=None):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await scores.live(c, last, cricket, resting)
+    first = asyncio.run(go())
+    assert first is None and resting[scores.CRICKET][1] == 1
+    shown = {"sport": "cricket", "rank": 0, "line": "India 100/1 * v Pakistan"}
+    assert asyncio.run(go(shown)) is None and len(calls) == 1  # resting: not asked again, old score not kept

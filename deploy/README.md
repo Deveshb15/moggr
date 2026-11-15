@@ -177,12 +177,12 @@ Breakdown after the fix (Home, 1 min each): about 12 mA for the wake word (284 �
    - say a Hinglish sentence to Zoro, to test speech recognition
 
 ### Added after the first pass (U8 to U11)
-- **Live scores** (`server/moggr/scores.py`): every 60 s `scores.watch` reads ESPN's keyless public scoreboards (`site.web.api.espn.com` for cricket, `site.api.espn.com` for F1 and football; both reachable from the droplet, unlike ESPNcricinfo's own API). Only one match shows on Home, most important first:
+- **Live scores** (`server/moggr/scores.py`): every 60 s `scores.watch` reads all of ESPN's keyless public scoreboards (`site.web.api.espn.com` for cricket, `site.api.espn.com` for F1 and football; both reachable from the droplet, unlike ESPNcricinfo's own API). ESPN has no official API and publishes no limits, so the watcher is polite: while a match is on and a deck is connected it re-reads just that match's feed every 10 s plus up to 2 s of jitter (ESPN's edge caches these feeds 1–10 s, so faster gains nothing); a 403 or 429 rests that feed for its `Retry-After`, else 2, 4, 8 … up to 30 minutes, and its match is dropped rather than left up stale. The deck gets an event only when the match changes, plus once a minute. Measured on 2026-11-15 during India v NZ: the cricket header was at most one ball behind the per-match feeds and about 20 KB gzipped; football boards are 7–9 KB. Only one match shows on Home, most important first:
   - **Cricket:** India's men in a Test, ODI or T20I; any ICC men's World Cup, Champions Trophy or WTC match; the IPL.
   - **F1:** the race only.
   - **Football:** every World Cup and Euros match; Premier League and Champions League games between two clubs in `BIG`.
   - Domestic and A-team cricket, women's and minor leagues, and friendlies never show.
-  - India's wickets are spoken ("Wicket. India 120 for 4 …"), and "what's the score" answers in the fast lane. `MOGGR_CRICKET=0` turns the watcher off (tests do).
+  - Nothing is spoken on its own (wicket announcements were removed on 2026-11-15); "what's the score" answers in the fast lane. `MOGGR_CRICKET=0` turns the watcher off (tests do).
   - With no match and no meeting close, Home's bottom-left shows the air quality and today's high and low instead.
 - **Sitting-down detection** (`deck/lib/presence.js`):
   - Runs only while the phone is charging, awake, on screen and Zoro is idle. Android's green camera dot shows while it runs.

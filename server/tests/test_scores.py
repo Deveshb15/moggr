@@ -1,0 +1,114 @@
+import asyncio
+
+import httpx
+
+from moggr import scores
+
+
+def side(name, abbr, score="", id=1, order=1):
+    return {"id": str(id), "displayName": name, "abbreviation": abbr, "score": score, "order": order, "logo": f"{abbr}.png",
+            "isNational": "-" not in abbr and len(abbr) <= 3 and abbr not in ("MI", "CSK")}
+
+
+def header(*leagues):
+    return {"sports": [{"leagues": [{"name": name, "events": events} for name, events in leagues]}]}
+
+
+def match(title, sides, status="in", cls="2", batting=1):
+    return {"status": status, "title": title, "class": {"internationalClassId": cls},
+            "fullStatus": {"battingTeamId": batting}, "competitors": sides}
+
+
+INDIA_ODI = match("5th ODI (D/N)", [side("New Zealand", "NZ", id=5, order=2), side("India", "IND", "168/8 (37.3/50 ov)", id=6)],
+                  batting=6)
+
+
+def test_only_top_tier_cricket_qualifies():
+    feed = header(
+        ("India tour of New Zealand 2026/27", [INDIA_ODI]),
+        ("Ranji Trophy", [match("Elite Group A", [side("Hyderabad (India)", "HYD", "172/10"), side("Mumbai", "MUM", "174/3")], cls="")]),
+        ("India A tour of Australia", [match("1st unofficial Test", [side("India A", "IND-A", "200/3"), side("Australia A", "AUS-A")], cls="")]),
+        ("ICC Women's T20 World Cup 2026", [match("Final", [side("India Women", "IND-W", "100/1"), side("England Women", "ENG-W")], cls="3")]),
+        ("ICC Men's T20 World Cup Asia Qualifier", [match("1st Match", [side("Nepal", "NEP", "90/1"), side("Oman", "OMA")], cls="3")]),
+        ("Indian Premier League", [match("Final", [side("Mumbai Indians", "MI", "180/4 (18.2/20 ov)"), side("Chennai Super Kings", "CSK", "190/7")], cls="")]),
+        ("ICC Men's T20 World Cup 2026", [match("Super 8", [side("England", "ENG", "50/1 (6/20 ov)"), side("Australia", "AUS", "")], cls="3")]),
+        ("Pakistan tour of South Africa", [match("1st Test", [side("South Africa", "SA", "300/4"), side("Pakistan", "PAK")], cls="1"),
+                                           match("2nd Test", [side("India", "IND", "1/0"), side("Pakistan", "PAK")], status="pre", cls="1")]),
+    )
+    got = scores.cricket(feed)
+    assert [m["eyebrow"] for m in got] == ["5th ODI · 37.3 ov", "IPL · Final · 18.2 ov", "T20 World Cup · Super 8 · 6 ov"]
+    india = got[0]
+    assert india["rank"] == 0 and india["india"] and india["line"] == "India 168/8 * v New Zealand"
+    assert india["teams"][0] == {"name": "India", "abbr": "IND", "score": "168/8", "logo": "IND.png", "flag": True, "on": True}
+    assert not got[1]["teams"][0]["flag"]  # an IPL crest is shown whole, not cropped like a flag
+    assert [m["rank"] for m in got[1:]] == [1, 1] and not got[1]["india"]
+
+
+def test_football_needs_a_big_tournament_or_two_big_clubs_and_f1_only_the_race():
+    def game(home, away, state="in", detail="67'"):
+        return {"status": {"type": {"state": state, "shortDetail": detail}}, "competitions": [{"competitors": [
+            {"homeAway": "away", "score": "1", "team": {"displayName": away, "abbreviation": away[:3].upper()}},
+            {"homeAway": "home", "score": "2", "team": {"displayName": home, "abbreviation": home[:3].upper()}}]}]}
+    board = {"events": [game("Arsenal", "Chelsea"), game("Brentford", "Liverpool"), game("Liverpool", "Manchester City", "post")]}
+    assert [(m["eyebrow"], m["line"]) for m in scores.football("Premier League", True, board)] == \
+           [("Premier League · 67'", "Arsenal 2 v Chelsea 1")]
+    assert len(scores.football("World Cup", False, {"events": [game("Tahiti", "Cook Islands")]})) == 1
+
+    def race(kind, state, period=34):
+        return {"type": {"abbreviation": kind}, "status": {"period": period, "type": {"state": state}}, "competitors": [
+            {"order": 2, "athlete": {"displayName": "Max Verstappen"}},
+            {"order": 1, "athlete": {"displayName": "Lando Norris", "flag": {"href": "gbr.png"}}}]}
+    gp = {"events": [{"competitions": [race("Qual", "in"), race("Race", "pre")]}]}
+    assert scores.f1(gp) == []
+    gp["events"][0]["competitions"][1] = race("Race", "in")
+    gp["leagues"] = [{"logos": [{"href": "f1.png"}]}]
+    [m] = scores.f1(gp)
+    assert (m["eyebrow"], m["headline"], m["logo"]) == ("F1 · Lap 34", "Norris leads Verstappen", "f1.png")
+    assert [(t["abbr"], t["logo"]) for t in m["teams"]] == [("Norris", "gbr.png"), ("Verstappen", None)]
+
+
+def test_wickets_and_spoken():
+    assert scores.wickets("India 245/6 * v Australia 301/10") == {"India": 6, "Australia": 10}
+    assert scores.wickets("England 301/10 & 120/2 * v India 400/10") == {"England": 2, "India": 10}
+    assert scores.wickets("India v Australia") == {}
+    assert scores.spoken("India 245/6 * v Australia") == "India 245 for 6 versus Australia"
+
+
+def test_watch_speaks_once_per_india_wicket_and_keeps_the_last_match_when_a_feed_fails():
+    def odi(score):
+        return header(("India tour of New Zealand", [match("5th ODI", [side("India", "IND", score, id=6), side("New Zealand", "NZ", id=5, order=2)], batting=6)]))
+    feeds = [odi("100/2 (20/50 ov)"), odi("104/3 (21/50 ov)"), None, odi("110/3 (23/50 ov)")]
+
+    def handler(req):
+        if "cricket" not in str(req.url):
+            return httpx.Response(200, json={"events": []})
+        body = feeds.pop(0)
+        return httpx.Response(500) if body is None else httpx.Response(200, json=body)
+    published, said, state = [], [], {}
+
+    async def no_sleep(_):
+        pass
+    asyncio.run(scores.watch(httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                             lambda t, **d: published.append(d), said.append, state=state, sleep=no_sleep, ticks=4))
+    assert said == ["India 104/3 * v New Zealand"]
+    assert [p["match"]["line"] for p in published] == ["India 100/2 * v New Zealand", "India 104/3 * v New Zealand",
+                                                       "India 104/3 * v New Zealand", "India 110/3 * v New Zealand"]
+    assert state["score"] == "India 110/3 * v New Zealand"
+
+
+def test_india_cricket_beats_el_clasico_when_both_are_live():
+    clasico = {"events": [{"status": {"type": {"state": "in", "shortDetail": "74'"}}, "competitions": [{"competitors": [
+        {"homeAway": "home", "score": "2", "team": {"displayName": "Real Madrid", "abbreviation": "RMA"}},
+        {"homeAway": "away", "score": "2", "team": {"displayName": "Barcelona", "abbreviation": "BAR"}}]}]}]}
+    feed = header(("Pakistan tour of India", [match("1st ODI", [side("India", "IND", "120/2 (20/50 ov)", id=6), side("Pakistan", "PAK", id=7, order=2)], batting=6)]))
+
+    def handler(req):
+        url = str(req.url)
+        return httpx.Response(200, json=feed if "cricket" in url else clasico if "uefa.champions" in url else {"events": []})
+
+    async def pick():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await scores.live(c)
+    assert asyncio.run(pick())["line"] == "India 120/2 * v Pakistan"
+    feed = header()  # cricket over: the Clásico takes the spot
+    assert asyncio.run(pick())["line"] == "Real Madrid 2 v Barcelona 2"

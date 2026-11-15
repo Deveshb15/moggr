@@ -188,9 +188,9 @@ async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, batt
                            + (f" Air quality is {city['aqi_label'].lower()}, {city['aqi']}." if "aqi" in city else ""),
                     "end": False}
         if kind == "score":
-            from .cricket import spoken
+            from .scores import spoken
             score = (cricket or {}).get("score")
-            return {"say": f"{spoken(score)}." if score else "India isn't playing right now.", "end": False}
+            return {"say": f"{spoken(score)}." if score else "No big match is on right now.", "end": False}
         if kind == "song":
             try:
                 now = await spotify.now_playing()

@@ -183,7 +183,7 @@ def test_cricket_score_is_answered_from_the_live_feed():
     run = lambda state: asyncio.run(intents.run(("score", None), spotify=None, weather=None, publish=None,
                                                 follow_up=False, cricket=state))["say"]
     assert run({"score": "India 245/6 * v Australia"}) == "India 245 for 6 versus Australia."
-    assert run({}) == "India isn't playing right now."
+    assert run({}) == "No big match is on right now."
 
 
 def test_play_requests_that_refer_back_go_to_hermes():

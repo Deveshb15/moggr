@@ -137,7 +137,7 @@ subscribe((s) => {
   if (v === "idle") pillTimer = setTimeout(() => (pill.hidden = true), 2500);
 });
 
-// Desk notifications: a banner over any app until you tap it away.
+// Desk notifications: a banner over any app until you tap or swipe it away.
 const noticeTitle = h("div", { className: "notice-title" });
 const noticeBody = h("div", { className: "notice-body" });
 const noticeTime = h("span", { className: "mono dim" });
@@ -160,26 +160,32 @@ window.addEventListener("moggr:level", (e) => {
   document.querySelectorAll(".eyes.listening").forEach((el) => el.style.setProperty("--lvl", o));
 });
 
-// Swipe the pill sideways or down to dismiss it; a plain tap still opens Zoro.
-let pillDrag = null;
-pill.addEventListener("pointerdown", (e) => { pillDrag = { x: e.clientX, y: e.clientY, moved: false }; pill.setPointerCapture(e.pointerId); });
-pill.addEventListener("pointermove", (e) => {
-  if (!pillDrag) return;
-  const dx = e.clientX - pillDrag.x, dy = Math.max(0, e.clientY - pillDrag.y);
-  if (Math.abs(dx) > 8 || dy > 8) pillDrag.moved = true;
-  pill.style.setProperty("--dx", `${dx}px`);
-  pill.style.setProperty("--dy", `${dy}px`);
-  pill.style.opacity = String(1 - Math.min(0.8, Math.max(Math.abs(dx), dy * 2) / 200));
-});
-const pillRelease = (e) => {
-  if (!pillDrag) return;
-  const dx = e.clientX - pillDrag.x, dy = e.clientY - pillDrag.y;
-  if (e.type === "pointerup" && (Math.abs(dx) > 70 || dy > 36)) { pillDismissed = true; pill.hidden = true; }
-  pill.style.removeProperty("--dx"); pill.style.removeProperty("--dy"); pill.style.opacity = "";
-};
-pill.addEventListener("pointerup", pillRelease);
-pill.addEventListener("pointercancel", pillRelease); // e.g. a system gesture took over: snap back
-pill.addEventListener("click", (e) => { if (pillDrag?.moved) e.preventDefault(); pillDrag = null; });
+// Swipe a floating banner sideways or off its edge (dir 1: down, for the pill; -1: up, for the notice) to dismiss it.
+// A plain tap still does the banner's own thing.
+function swipeAway(el, dir, away) {
+  let drag = null;
+  el.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; el.setPointerCapture(e.pointerId); });
+  el.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = Math.max(0, (e.clientY - drag.y) * dir); // only toward the edge
+    if (Math.abs(dx) > 8 || dy > 8) drag.moved = true;
+    el.style.setProperty("--dx", `${dx}px`);
+    el.style.setProperty("--dy", `${dy * dir}px`);
+    el.style.opacity = String(1 - Math.min(0.8, Math.max(Math.abs(dx), dy * 2) / 200));
+  });
+  const release = (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = (e.clientY - drag.y) * dir;
+    if (e.type === "pointerup" && (Math.abs(dx) > 70 || dy > 36)) away();
+    el.style.removeProperty("--dx"); el.style.removeProperty("--dy"); el.style.opacity = "";
+  };
+  el.addEventListener("pointerup", release);
+  el.addEventListener("pointercancel", release); // e.g. a system gesture took over: snap back
+  // capture, so a drag that ends on the banner isn't also a tap on it
+  el.addEventListener("click", (e) => { if (drag?.moved) { e.preventDefault(); e.stopImmediatePropagation(); } drag = null; }, true);
+}
+swipeAway(pill, 1, () => { pillDismissed = true; pill.hidden = true; });
+swipeAway(notice, -1, dismissNotice);
 
 // While Zoro is thinking or talking, a tap anywhere stops it instantly, and that tap does nothing else.
 // (Voice barge-in is unreliable on the Moto: its call-mode echo canceller mutes your voice during playback.)
@@ -189,6 +195,7 @@ document.addEventListener("pointerdown", (e) => {
   e.preventDefault(); e.stopPropagation();
   stoppedAt = performance.now();
   voice.talk();
+  if (notice.contains(e.target)) dismissNotice(); // tapping the banner being read out means "stop, and I've seen it"
 }, true);
 document.addEventListener("click", (e) => {
   if (performance.now() - stoppedAt < 700) { e.preventDefault(); e.stopPropagation(); }

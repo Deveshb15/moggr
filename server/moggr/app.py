@@ -19,7 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import brands, calendar, cricket, hermes, intents, jobs, mcp_tools, router, songid
+from . import brands, calendar, hermes, intents, jobs, mcp_tools, router, scores, songid
 from .journal import Journal
 from .mac import ART_ID, MacLink
 from .auth import COOKIE, Auth
@@ -79,7 +79,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                       env.get("MOGGR_TELEGRAM_TO", ""), env.get("MOGGR_HERMES_BIN", "hermes"))
     reports = Path(env["MOGGR_HERMES_HOME"]) / "cron" / "output" if env.get("MOGGR_HERMES_HOME") else None
     meetings: dict = {}  # the calendar watcher's latest read, for the todays_meetings tool
-    match: dict = {}     # the cricket watcher's latest India score, for "what's the score"
+    match: dict = {}     # the scores watcher's latest match, for "what's the score"
     mcp_app = mcp_tools.build(spotify, weather, hub, pages, reports, data / "notes.jsonl", meetings).streamable_http_app(streamable_http_path="/", stateless_http=True,
                                                            json_response=True)
     voice = voice or Voice(Path(env.get("MOGGR_MODELS", "models")), env.get("MOGGR_STT_MODEL", "small.en"))
@@ -145,8 +145,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             # meeting reminders: does nothing until Google is connected in Hermes (google_token.json)
             cals = [c.strip() for c in env.get("MOGGR_CALENDARS", "primary").split(",") if c.strip()]
             background(calendar.watch(Path(env["MOGGR_HERMES_HOME"]), cals, hub.publish, meeting_soon, state=meetings))
-        if env.get("MOGGR_CRICKET", "1") == "1":  # India's live score on the desk, wickets read aloud
-            background(cricket.watch(http, hub.publish, lambda score: mcp_tools.notify(hub, "Wicket", cricket.spoken(score)),
+        if env.get("MOGGR_CRICKET", "1") == "1":  # a big match's live score on the desk; India's wickets read aloud
+            background(scores.watch(http, hub.publish, lambda score: mcp_tools.notify(hub, "Wicket", scores.spoken(score)),
                                      state=match))
         async with mcp_app.router.lifespan_context(mcp_app):  # mounted sub-apps don't run their own lifespan
             yield

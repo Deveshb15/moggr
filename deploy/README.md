@@ -177,7 +177,13 @@ Breakdown after the fix (Home, 1 min each): about 12 mA for the wake word (284 �
    - say a Hinglish sentence to Zoro, to test speech recognition
 
 ### Added after the first pass (U8 to U11)
-- **Live cricket**: `cricket.watch` reads the Cricinfo live-scores RSS (`https://static.cricinfo.com/rss/livescores.xml`, keyless; ESPNcricinfo's site blocks the droplet) every 2 minutes. An India match shows on Home, each wicket is spoken ("Wicket. India 120 for 4 …"), and "what's the score" answers in the fast lane. `MOGGR_CRICKET=0` turns it off (tests do).
+- **Live scores** (`server/moggr/scores.py`): every 60 s `scores.watch` reads ESPN's keyless public scoreboards (`site.web.api.espn.com` for cricket, `site.api.espn.com` for F1 and football; both reachable from the droplet, unlike ESPNcricinfo's own API). Only one match shows on Home, most important first:
+  - **Cricket:** India's men in a Test, ODI or T20I; any ICC men's World Cup, Champions Trophy or WTC match; the IPL.
+  - **F1:** the race only.
+  - **Football:** every World Cup and Euros match; Premier League and Champions League games between two clubs in `BIG`.
+  - Domestic and A-team cricket, women's and minor leagues, and friendlies never show.
+  - India's wickets are spoken ("Wicket. India 120 for 4 …"), and "what's the score" answers in the fast lane. `MOGGR_CRICKET=0` turns the watcher off (tests do).
+  - With no match and no meeting close, Home's bottom-left shows the air quality and today's high and low instead.
 - **Sitting-down detection** (`deck/lib/presence.js`):
   - Runs only while the phone is charging, awake, on screen and Zoro is idle. Android's green camera dot shows while it runs.
   - Takes a 32x24 grey frame about once a second, and no frame leaves the phone.

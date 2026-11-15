@@ -112,3 +112,11 @@ def test_india_cricket_beats_el_clasico_when_both_are_live():
     assert asyncio.run(pick())["line"] == "India 120/2 * v Pakistan"
     feed = header()  # cricket over: the Clásico takes the spot
     assert asyncio.run(pick())["line"] == "Real Madrid 2 v Barcelona 2"
+
+
+def test_a_chase_shows_overs_and_target_not_the_raw_bracket():
+    feed = header(("India tour of New Zealand", [match("5th ODI (D/N)", [side("India", "IND", "209", id=6),
+        side("New Zealand", "NZ", "29/1 (6/50 ov, target 210)", id=5, order=2)], batting=5)]))
+    [m] = scores.cricket(feed)
+    assert m["eyebrow"] == "5th ODI · 6 ov · target 210"
+    assert [t["score"] for t in m["teams"]] == ["209", "29/1"] and m["line"] == "India 209 v New Zealand 29/1 *"

@@ -39,17 +39,19 @@ def cricket(header: dict) -> list[dict]:
                          and e.get("class", {}).get("internationalClassId") in ("1", "2", "3"))  # Test, ODI, T20I
                 if e.get("status") != "in" or len(sides) != 2 or not (india or ipl or icc):
                     continue
-                batting, overs, teams = str(e.get("fullStatus", {}).get("battingTeamId", "")), "", []
-                for t in sides:  # "168/8 (37.3/50 ov)" -> runs "168/8", overs "37.3"
-                    runs, ov = re.match(r"(.*?)\s*(?:\(([\d.]+)(?:/\d+)? ov\))?$", t.get("score") or "").groups()
+                batting, overs, target, teams = str(e.get("fullStatus", {}).get("battingTeamId", "")), "", "", []
+                for t in sides:  # "29/1 (6/50 ov, target 210)" -> runs "29/1", overs "6", target "210"
+                    runs, ov, tgt = re.match(r"(.*?)\s*(?:\(([\d.]+)(?:/\d+)? ov(?:, target (\d+))?[^)]*\))?$",
+                                             t.get("score") or "").groups()
                     on = str(t.get("id")) == batting
-                    overs = ov if on and ov else overs
+                    overs, target = (ov or overs, tgt or target) if on else (overs, target)
                     teams.append({"name": t.get("displayName", ""), "abbr": t.get("abbreviation", ""), "score": runs,
                                   "logo": t.get("logo"), "flag": bool(t.get("isNational")), "on": on})
                 short = "IPL" if ipl else re.sub(r"ICC |Men's |\s*\d{4}(/\d{2})?", "", name).strip() if icc else ""
                 title = re.sub(r"\s*\(.*?\)", "", e.get("title", ""))
                 out.append({"sport": "cricket", "rank": 0 if india else 1, "india": india, "teams": teams,
-                            "eyebrow": " · ".join(x for x in (short, title, overs and f"{overs} ov") if x),
+                            "eyebrow": " · ".join(x for x in (short, title, overs and f"{overs} ov",
+                                                              target and f"target {target}") if x),
                             "line": " v ".join(" ".join(x for x in (t["name"], t["score"], "*" if t["on"] else "") if x)
                                                for t in teams)})
     return out

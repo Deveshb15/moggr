@@ -110,12 +110,14 @@ async def live(client: httpx.AsyncClient, last: dict | None = None) -> dict | No
 
 
 def wickets(title: str) -> dict[str, int]:
-    """Wickets per side: "India 245/6 * v Australia 301/10" -> {"India": 6, "Australia": 10}."""
+    """Wickets per side: "India 245/6 * v Australia 301" -> {"India": 6, "Australia": 10} (ESPN writes all out as
+    plain runs)."""
     out = {}
     for part in title.replace("*", "").split(" v "):
-        name, scores = re.match(r"\s*([^\d]*?)\s*((?:\d+/\d+.*)?)$", part).groups()
-        if found := re.findall(r"\d+/(\d+)", scores):  # Tests: "245/10 & 120/2" -> the current innings
-            out[name] = int(found[-1])
+        name, scores = re.match(r"\s*(\D*?)\s*(\d.*)?$", part).groups()  # always matches; no score yet: None
+        if scores:  # Tests: "245/10 & 120/2" -> the current innings
+            found = re.findall(r"\d+/(\d+)", scores)
+            out[name] = int(found[-1]) if found else 10
     return out
 
 
@@ -132,11 +134,14 @@ async def watch(client: httpx.AsyncClient, publish, wicket, *, state: dict | Non
     state = {} if state is None else state
     last: dict | None = None
     while ticks is None or ticks > 0:
-        now = await live(client, last)
-        if (now and last and now.get("india") and last.get("india")
-                and any(w > wickets(last["line"]).get(side, w) for side, w in wickets(now["line"]).items())):
-            wicket(now["line"])
-        publish("score", **({"match": now} if now else {}))
-        last, state["score"] = now, now and now["line"]
+        try:  # one odd score must not stop the watcher for good
+            now = await live(client, last)
+            if (now and last and now.get("india") and last.get("india")
+                    and any(w > wickets(last["line"]).get(side, w) for side, w in wickets(now["line"]).items())):
+                wicket(now["line"])
+            publish("score", **({"match": now} if now else {}))
+            last, state["score"] = now, now and now["line"]
+        except Exception:
+            log.exception("scores tick failed")
         ticks = None if ticks is None else ticks - 1
         await sleep(TICK)

@@ -71,6 +71,8 @@ def test_wickets_and_spoken():
     assert scores.wickets("India 245/6 * v Australia 301/10") == {"India": 6, "Australia": 10}
     assert scores.wickets("England 301/10 & 120/2 * v India 400/10") == {"England": 2, "India": 10}
     assert scores.wickets("India v Australia") == {}
+    assert scores.wickets("India 209 v New Zealand 29/1 *") == {"India": 10, "New Zealand": 1}  # all out: plain runs
+    assert scores.wickets("Hyderabad (India) 172/10 v Mumbai") == {"Hyderabad (India)": 10}
     assert scores.spoken("India 245/6 * v Australia") == "India 245 for 6 versus Australia"
 
 
@@ -120,3 +122,20 @@ def test_a_chase_shows_overs_and_target_not_the_raw_bracket():
     [m] = scores.cricket(feed)
     assert m["eyebrow"] == "5th ODI · 6 ov · target 210"
     assert [t["score"] for t in m["teams"]] == ["209", "29/1"] and m["line"] == "India 209 v New Zealand 29/1 *"
+
+
+def test_watch_survives_an_all_out_score_across_ticks():
+    def chase(nz):
+        return header(("India tour of New Zealand", [match("5th ODI", [side("India", "IND", "209", id=6),
+            side("New Zealand", "NZ", nz, id=5, order=2)], batting=5)]))
+    feeds = [chase("29/1 (6/50 ov, target 210)"), chase("31/2 (7/50 ov, target 210)"), chase("40/2 (8/50 ov, target 210)")]
+
+    def handler(req):
+        return httpx.Response(200, json=feeds.pop(0) if "cricket" in str(req.url) else {"events": []})
+    published, said = [], []
+
+    async def no_sleep(_):
+        pass
+    asyncio.run(scores.watch(httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                             lambda t, **d: published.append(d), said.append, sleep=no_sleep, ticks=3))
+    assert len(published) == 3 and said == ["India 209 v New Zealand 31/2 *"]

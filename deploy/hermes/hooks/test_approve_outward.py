@@ -31,6 +31,12 @@ class BrowserExec(unittest.TestCase):
         self.assertEqual(d["action"], "approve")
         self.assertIn("google.com", d["message"])
 
+    def test_github_and_vercel_are_signed_in_sites(self):
+        for url in ("https://github.com/login/device", "https://vercel.com/oauth/device?user_code=AB12-CD34"):
+            d = exec_(f'goto_url("{url}"); fill_input("input", "AB12-CD34"); click_at_xy(1, 1)')
+            self.assertEqual(d["action"], "approve", url)
+        self.assertIsNone(exec_('goto_url("https://github.com/zoro/site"); print(page_info())'))  # reads stay silent
+
     def test_input_on_current_tab_asks(self):
         self.assertEqual(exec_("click_at_xy(10, 20)")["action"], "approve")
 

@@ -129,6 +129,12 @@ class Bridge(private val ctx: Context, private val onScreen: (String) -> Unit = 
         if (trusted && (mode == "sleep" || mode == "awake")) onScreen(mode)
     }
 
+    /** The phone's last city-level fix as JSON {lat, lon, acc, at, name}, set by [Here]; "" until there is one. */
+    @Volatile var here = ""
+
+    @JavascriptInterface
+    fun location(): String = if (trusted) here else ""
+
     fun invalidateApps() { appsCache = null }
 
     private fun iconDataUrl(pm: PackageManager, pkg: String): String = runCatching {

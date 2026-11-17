@@ -37,6 +37,7 @@ fun screenPolicy(asleep: Boolean) =
 class HomeActivity : Activity() {
     private lateinit var web: WebView
     private val bridge by lazy { Bridge(applicationContext) { ev -> runOnUiThread { onScreenEvent(ev) } } }
+    private val here by lazy { Here(applicationContext) { bridge.here = it } }
     private var asleep = false
     private var pendingWake = false // a wake word that arrived before the page could answer: answered once it loads
     private var pageReady = false
@@ -60,7 +61,8 @@ class HomeActivity : Activity() {
         web = newWebView()
         setContentView(web)
         web.loadUrl(intent?.dataString?.takeIf(::isOwnUrl) ?: HOME_URL)
-        val missing = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA) // talking to Zoro; "what's this?"
+        val missing = arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, // talking to Zoro; "what's this?"
+            Manifest.permission.ACCESS_COARSE_LOCATION) // weather and AQI for wherever the phone is
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -84,6 +86,7 @@ class HomeActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             WakeWordService.start(this, asleep) // must start while visible; it keeps running behind other apps
         }
+        here.start() // also right after the first-launch permission prompt closes
         immersive()
     }
 
@@ -123,6 +126,7 @@ class HomeActivity : Activity() {
     }
 
     override fun onPause() {
+        here.stop()
         CookieManager.getInstance().flush() // keep the pairing cookie across reboots
         super.onPause()
     }

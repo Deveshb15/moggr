@@ -18,15 +18,17 @@ from .weather import Weather
 DECK_APPS = ["home", "music", "clock", "zoro", "weather", "world", "focus", "apps", "launcher"]
 
 
-def notify(hub: Hub, title: str, body: str = "", speak: bool = True) -> None:
-    """A deck notice: shown on the desk and, with speak, read aloud (also used by the research watcher)."""
+def notify(hub: Hub, title: str, body: str = "", speak: bool = True, present_only: bool = False) -> None:
+    """A deck notice: shown on the desk and, with speak, read aloud (also used by the research watcher).
+    present_only: spoken only while presence sees Devesh at the desk (code-build news)."""
     split = Sentences()
     hub.publish("notify", id=uuid.uuid4().hex[:12], at=int(time.time()), title=title, body=body,
-                speak=bool(speak), say=split.feed(f"{title}. {body} ") + split.flush())
+                speak=bool(speak), present_only=present_only, say=split.feed(f"{title}. {body} ") + split.flush())
 
 
 def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = None,
-          reports: Path | None = None, notes: Path | None = None, meetings: dict | None = None) -> MCPServer:
+          reports: Path | None = None, notes: Path | None = None, meetings: dict | None = None,
+          code=None) -> MCPServer:
     mcp = MCPServer("moggr", instructions=(
         "Controls the user's desk: the phone deck on their desk (a small landscape screen with apps) and "
         "Spotify playback on their Mac. Use deck_open / deck_focus for anything shown on the deck."))
@@ -69,7 +71,8 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def desk_weather() -> dict:
-        """Current weather, today's high/low, the next hours and air quality (US AQI) for Bangalore (home) and Mumbai."""
+        """Current weather, today's high/low, the next hours and air quality (US AQI). The first entry is where Devesh
+        is right now (the deck's phone travels with him; here=true), then Bangalore and Mumbai."""
         return await weather.get()
 
     @mcp.tool()
@@ -129,6 +132,35 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
             return f"error: {e}"
         tail = " — link sent to Telegram" if sent else (" — but the Telegram message failed" if notify else "")
         return f"published: {url} (unlisted, not private){tail}"
+
+    @mcp.tool()
+    async def code_task(project: str, instruction: str) -> str:
+        """Hand code work to Claude Code: building or changing a website, a script, an app, fixing code. It runs in
+        the background; a website is deployed when done and the link goes to Devesh on Telegram. project: a short
+        name, the same one for every follow-up on that work (e.g. "hello"); a follow-up continues where the
+        last run left off. For a change to an existing project, use its name exactly as code_status lists it. instruction: self-contained, what to build or change and anything Devesh said about it;
+        never include passwords or keys. Returns "queued ..." on success."""
+        if code is None:
+            return "error: Claude Code isn't set up"
+        return code.queue(project, instruction.strip()[:8000])
+
+    @mcp.tool()
+    async def code_status(project: str = "") -> str:
+        """Where Devesh's code projects stand: waiting to start, running, live (with the link), done, waiting for
+        you (with the question Claude Code asked) or failed (with why). project: one project's name, or empty for
+        all of them, newest first."""
+        if code is None:
+            return "error: Claude Code isn't set up"
+        return code.status(project)
+
+    @mcp.tool()
+    async def code_login(service: str) -> str:
+        """Connect Claude Code to your own GitHub or Vercel account (service: github or vercel), after you have
+        signed up in your browser. Returns a page and a one-time code: open that page in your browser, enter the
+        code and approve. The code is single-use; never ask Devesh for a password or token instead."""
+        if code is None:
+            return "error: Claude Code isn't set up"
+        return await code.login(service.strip().lower())
 
     @mcp.tool()
     async def search_reports(query: str) -> dict:

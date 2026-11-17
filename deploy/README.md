@@ -208,3 +208,23 @@ Why: on 2026-11-14 Spotify blocked the app for about 5 hours (HTTP 429) because 
 ### Deck changes that came with it
 - **Music**: one top row (source eyebrow, icon actions), a title fitted to the largest size that fills the column, controls on the art's bottom edge; search takes the whole screen (playlists and recents before typing, two-column results with kind chips). Other apps than Spotify show only previous, play and next.
 - **Themes** (`deck/lib/faces.js`, chosen by Devesh): cream 9-11, brights 11-13, duoCream and duoLemon 13-17, nine evening themes 17-21, "candle" 21-09. Covers still colour Home and Music while playing until 03:00; 03:00-09:00 he sleeps (candle only, nothing read aloud).
+
+## Claude Code and location (2026-11-17, plan `docs/plans/2026-11-17-001-*`)
+
+**Claude Code runs as `coder`**, a user with no Hermes or moggr secrets (`/home/hermes` is hidden from its service).
+- Group `zoro` = `coder` (primary) + `hermes`. `/home/coder` is 750 so moggr can read built sites; `~/.claude` stays 700.
+- Claude Code: native install in `/home/coder/.local/bin/claude`, logged in to Devesh's subscription as `coder`. The old login under `hermes` is logged out (`claude auth logout`).
+- `/etc/claude-code/managed-settings.json` (`deploy/coder/managed-settings.json`): Opus 5.5 at medium effort for every user. `deploy/coder/run.py` also passes `--model claude-opus-5-5 --effort medium` on every run.
+- Jobs: moggr (`MOGGR_CODE_SPOOL=/srv/zoro/spool`) writes `/srv/zoro/spool/<ms>-<slug>/job.json` and touches `kick`. `zoro-code.path` then starts `zoro-code.service`, which runs `/opt/zoro/run.py` as `coder`, one job at a time, 45 minutes each. It writes `started`, `log.txt` and `result.json` next to the job.
+- Projects live in `/home/coder/sites/<slug>`. A finished site's `publish/` folder is deployed by moggr (its Cloudflare token never reaches `coder`) to Pages project `zoro-<slug>`. The token needs permission to create Pages projects.
+- Zoro's rules: `hermes/SOUL-code.md`, appended to `~/.hermes/SOUL.md` (backup `SOUL.md.bak-code`).
+- Hand sessions: `ssh -t root@<droplet-ip> 'sudo -iu coder tmux new -A -s claude'`. Continue a Zoro project with `cd ~/sites/<slug> && claude --resume <session>` (the session id is in moggr's `data/code.json`).
+- Update the runner: `install -m 755 deploy/coder/run.py /opt/zoro/run.py` (as root, after copying it up).
+- **No questions** (plan `docs/plans/2026-11-17-002-*`): headless runs get `--disallowedTools AskUserQuestion,EnterPlanMode,ExitPlanMode`. `deploy/coder/CLAUDE.md` is `coder`'s `~/.claude/CLAUDE.md`; it tells every session, including hand sessions, to take the recommended option and ask only for an account, money, a secret or content it can't invent.
+- **Parallel runs:** up to 3 projects at once, one run per project. Login jobs don't take a slot.
+- **Retries:** a usage-limit stop pauses the project (one Telegram message) and resumes the same session after the reset, at most twice. Other failures are never retried. An unanswered question gets one reminder after 2 h, never 3–9 am.
+- **Watch a running job:** `code_status` (or "how's the site going?") gives its latest step. Over SSH: `tail -f /srv/zoro/spool/<job>/log.jsonl`. A headless run can't be attached live; once it stops, continue it by hand as `coder` with `cd ~/sites/<slug> && claude --resume <session>`.
+- **GitHub and Vercel:** `gh` (GitHub's apt repo) and `vercel` (`npm i -g vercel --prefix ~/.local`, as `coder`). Devesh asks Zoro on Telegram to set them up. Zoro signs up in its browser, then `code_login` runs `gh auth login --web` / `vercel login` as `coder` and hands Zoro the device page and one-time code. Tokens stay in `coder`'s home. Re-run with the same ask if a login expires. Every project then becomes a private repo; server apps may deploy to Vercel, static sites still go to Pages.
+- **Gate order:** install the gate with github.com and vercel.com in `SIGNED_IN` *after* Zoro has signed up, as for the other sites. Otherwise every signup click asks for a yes; after that, only the device-code approval asks.
+
+**Location:** the deck app asks for coarse location once. While it is on screen, it posts the phone's city-level fix to `POST /api/location` whenever it moves about 2 km or more. The server keeps it in `data/location.json`, and the weather, AQI, voice answers and `desk_weather` lead with it.

@@ -28,11 +28,12 @@ from .pages import Pages, run_cmd
 from .spotify import TRACK, Spotify, SpotifyError, changed
 from .voice import CHUNK, Sentences, Voice, strip_wake, transcribe_cloud, unfinished
 from .weather import Weather
+from .code import Code
 
 log = logging.getLogger("moggr")
 # Zoro's fixed acknowledgements (deploy/hermes/SOUL-research.md says them word for word): kept as audio, so they
 # play the moment they're said instead of after a TTS wait.
-ACKS = ("On it, I'll send it to you on Telegram.", "On it, give me a minute.", "I couldn't start that.",
+ACKS = ("On it, I'll send it to you on Telegram.", "On it, I'll tell you when it's live.", "On it, give me a minute.", "I couldn't start that.",
         "That's already running.", "Cancelled.", "Done.", "More on screen.", "Sorry?", *filter(None, router.ACKS.values()))
 PENDING_MAX = 30   # undelivered desk exchanges prepended to one Hermes turn (older ones go in the idle flush)
 FLUSH_IDLE = 180   # seconds without any voice/chat turn before pending desk exchanges are sent to Hermes on their own
@@ -64,7 +65,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     http = client or httpx.AsyncClient(limits=httpx.Limits(keepalive_expiry=120))
     auth = Auth(env["MOGGR_SECRET"], data)
     hub = Hub()
-    weather = Weather(http)
+    weather = Weather(http, data)
     spotify = Spotify(http, env.get("SPOTIFY_CLIENT_ID", ""), env.get("SPOTIFY_CLIENT_SECRET", ""),
                       env.get("SPOTIFY_REDIRECT_URI", ""), data, env.get("SPOTIFY_DEVICE", ""))
     mcp_token = env["MOGGR_MCP_TOKEN"]
@@ -80,7 +81,19 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     reports = Path(env["MOGGR_HERMES_HOME"]) / "cron" / "output" if env.get("MOGGR_HERMES_HOME") else None
     meetings: dict = {}  # the calendar watcher's latest read, for the todays_meetings tool
     match: dict = {}     # the scores watcher's latest match, for "what's the score"
-    mcp_app = mcp_tools.build(spotify, weather, hub, pages, reports, data / "notes.jsonl", meetings).streamable_http_app(streamable_http_path="/", stateless_http=True,
+    code = None
+    if pages and env.get("MOGGR_CODE_SPOOL"):  # Claude Code jobs (deploy/coder): need Pages for the deploy
+        async def tell(text: str):
+            if not env.get("MOGGR_TELEGRAM_TO"):
+                return
+            status, out = await run_cmd([env.get("MOGGR_HERMES_BIN", "hermes"), "send", "--to",
+                                         env["MOGGR_TELEGRAM_TO"], text], {}, 30)
+            if status != 0:
+                log.warning("code news not sent to Telegram (%s): %s", status, out[-300:])
+        code = Code(Path(env["MOGGR_CODE_SPOOL"]), data / "code.json", pages, tell,
+                    lambda title, body: mcp_tools.notify(hub, title, body, present_only=True))
+    mcp_app = mcp_tools.build(spotify, weather, hub, pages, reports, data / "notes.jsonl", meetings,
+                              code).streamable_http_app(streamable_http_path="/", stateless_http=True,
                                                            json_response=True)
     voice = voice or Voice(Path(env.get("MOGGR_MODELS", "models")), env.get("MOGGR_STT_MODEL", "small.en"))
     chat_lock = asyncio.Lock()
@@ -145,6 +158,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             # meeting reminders: does nothing until Google is connected in Hermes (google_token.json)
             cals = [c.strip() for c in env.get("MOGGR_CALENDARS", "primary").split(",") if c.strip()]
             background(calendar.watch(Path(env["MOGGR_HERMES_HOME"]), cals, hub.publish, meeting_soon, state=meetings))
+        if code:
+            background(code.watch())
         if env.get("MOGGR_CRICKET", "1") == "1":  # a big match's live score on the desk, shown and never spoken
             background(scores.watch(http, hub.publish, state=match, watching=lambda: hub.listening))
         async with mcp_app.router.lifespan_context(mcp_app):  # mounted sub-apps don't run their own lifespan
@@ -572,6 +587,16 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     @app.get("/api/weather")
     async def get_weather():
         return await weather.get()
+
+    @app.post("/api/location")
+    async def location(body: dict):
+        """The deck says where the phone is (city level), so the weather, AQI and Zoro follow it."""
+        lat, lon, name = body.get("lat"), body.get("lon"), body.get("name", "")
+        num = lambda v, top: isinstance(v, (int, float)) and not isinstance(v, bool) and -top <= v <= top
+        if not (num(lat, 90) and num(lon, 180) and isinstance(name, str) and len(name) <= 60 and name.isprintable()):
+            return JSONResponse({"error": "bad location"}, 400)
+        weather.set_here(float(lat), float(lon), name.strip())
+        return {"ok": True}
 
     watched = {"at": 0.0}  # when a deck last asked for Spotify itself: it stops asking while hidden or asleep
 

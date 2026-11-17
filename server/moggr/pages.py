@@ -11,6 +11,7 @@ import httpx
 
 log = logging.getLogger("moggr")
 MAX_BYTES = 2_000_000
+TEXT = {".html", ".htm", ".js", ".mjs", ".css", ".json", ".txt", ".md", ".xml", ".svg", ".map", ".yaml", ".yml"}
 # Things that look like credentials. ponytail: a pattern list, not proof of privacy; the persona rule is the other half.
 SECRETS = re.compile(
     r"\b(sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
@@ -88,8 +89,49 @@ class Pages:
             log.warning("page link not sent to Telegram (%s): %s", code, out[-300:])
         return url, code == 0
 
-    async def _live(self, url: str, marker: str) -> bool:
-        end = asyncio.get_running_loop().time() + self.wait
+    async def deploy_site(self, folder: Path, project: str) -> str:
+        """A whole folder (a site Claude Code built) as its own Pages project, made on first use. Returns its lasting
+        URL once the new deploy serves."""
+        for f in folder.rglob("*"):
+            if f.is_symlink():  # it could point at moggr's own secrets; moggr reads more than coder does
+                raise PageError(f"{f.relative_to(folder)} is a link to another file, so I didn't deploy it")
+            if f.is_file() and (f.suffix.lower() in TEXT or f.name.startswith(".env")) \
+                    and f.stat().st_size <= MAX_BYTES and SECRETS.search(f.read_text(errors="ignore")):
+                raise PageError(f"{f.relative_to(folder)} looks like it contains a key or password, so I didn't deploy it")
+        npx = ["npx", "--yes", "wrangler@4", "pages"]
+        async with self._lock:
+            # fails harmlessly once the project exists
+            await self.run(npx + ["project", "create", project, "--production-branch", "main"], self.env, 60)
+            code, out = await self.run(npx + ["deploy", str(folder), "--project-name", project, "--branch", "main",
+                                              "--commit-dirty=true"], self.env, 300)
+        found = re.search(r"https://[a-z0-9.-]+\.pages\.dev", out)
+        if code != 0 or not found:
+            log.warning("site deploy failed (%s): %s", code, out[-300:])
+            raise PageError("the deploy failed")
+        if not await self._live(found[0], "", self.wait * 5):  # a new project's address takes minutes to answer
+            raise PageError("the site didn't come up in time")
+        log.info("site deployed %s -> %s", project, found[0])
+        return await self._production(project) or found[0]
+
+    async def _production(self, project: str) -> str | None:
+        """The project's own address (Cloudflare adds a suffix when the name is taken), or None if it can't say."""
+        acct, token = self.env.get("CLOUDFLARE_ACCOUNT_ID"), self.env.get("CLOUDFLARE_API_TOKEN")
+        if not (acct and token):
+            return None
+        try:
+            r = await self.http.get(f"https://api.cloudflare.com/client/v4/accounts/{acct}/pages/projects/{project}",
+                                    headers={"Authorization": f"Bearer {token}"}, timeout=10)
+            sub = r.json()["result"]["subdomain"] if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+        return f"https://{sub}/" if isinstance(sub, str) and sub.endswith(".pages.dev") else None
+
+    async def is_live(self, url: str) -> bool:
+        """Whether a site (one Claude Code deployed itself) answers 200 within the wait."""
+        return await self._live(url, "", self.wait * 5)
+
+    async def _live(self, url: str, marker: str, wait: float | None = None) -> bool:
+        end = asyncio.get_running_loop().time() + (wait or self.wait)
         while True:
             try:
                 r = await self.http.get(url, timeout=10)

@@ -105,7 +105,7 @@ def match(text: str) -> tuple | None:
     if m := re.fullmatch(r"(open|show( me)?|go to|switch to|take me to|launch) (the |my )?(.+?)( app| screen| page)?", t):
         return ("open", APPS[m[4]]) if m[4] in APPS else None
     if m := re.fullmatch(r"(what'?s |what is |how'?s |how is )?(the )?weather( like)?( (in|at) (bangalore|bengaluru|mumbai))?( (today|now|right now|outside))?", t):
-        return ("weather", "Mumbai" if m[6] == "mumbai" else "Bangalore")
+        return ("weather", m[6] and ("Mumbai" if m[6] == "mumbai" else "Bangalore"))  # no city: wherever the deck is
     if re.fullmatch(r"(how'?s |how is |what'?s |what is |check )?(the |your |my )?(deck'?s? |phone'?s? )?battery( level| life)?( like)?"
                     r"|how much battery( is left| do you have| left)?|(is the|are you) (deck |phone )?charging", t):
         return ("battery", None)
@@ -180,10 +180,12 @@ async def run(intent: tuple, *, spotify, weather, publish, follow_up: bool, batt
             publish("deck.command", action="focus", op=op, minutes=minutes)
             return {"earcon": True, "end": True}
         if kind == "weather":
-            city = next((c for c in (await weather.get())["cities"] if c["city"] == arg), None)
+            cities = (await weather.get())["cities"]
+            city = next((c for c in cities if c["city"] == arg), None) if arg else (cities or [None])[0]
             if not city:
                 return {"say": "I can't reach the weather right now.", "end": False}
-            return {"say": f"It's {city['temp']} degrees and {city['label'].lower()} in {arg}. "
+            where = "here" if city["city"] == "Here" else f"in {city['city']}"
+            return {"say": f"It's {city['temp']} degrees and {city['label'].lower()} {where}. "
                            f"High of {city['hi']}, low of {city['lo']}."
                            + (f" Air quality is {city['aqi_label'].lower()}, {city['aqi']}." if "aqi" in city else ""),
                     "end": False}

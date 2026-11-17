@@ -36,7 +36,8 @@ from moggr.spotify import SpotifyError
     ("Stop focus", ("focus", ("stop", None))),
     ("Pause the timer", ("focus", ("pause", None))),
     ("What's the weather in Mumbai?", ("weather", "Mumbai")),
-    ("Weather", ("weather", "Bangalore")),
+    ("Weather", ("weather", None)),
+    ("What's the weather in Bangalore?", ("weather", "Bangalore")),
     ("What time is it?", ("time", "here")),
     ("Time in Dubai", ("time", "dubai")),
     ("What's the time in New York right now?", ("time", "new york")),
@@ -143,6 +144,8 @@ def test_questions_are_spoken_and_keep_the_conversation_open():
     assert res["end"] is False and res["say"] == "It's 24 degrees and partly cloudy in Bangalore. High of 29, low of 19."
     res, _, _ = run(("weather", "Mumbai"))
     assert "can't reach" in res["say"]
+    res, _, _ = run(("weather", None))  # no city named: the first entry, wherever the deck is
+    assert res["say"].startswith("It's 24 degrees and partly cloudy in Bangalore.")
 
 
 def test_stop_stays_quiet_when_spotify_is_offline():

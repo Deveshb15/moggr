@@ -12,7 +12,7 @@ export function wxIcon(label, isDay = true) {
 
 const isDayHour = (hhmm) => { const hr = +hhmm.slice(0, 2); return hr >= 6 && hr < 18; };
 
-// Two cities side by side, split by a hairline. Black and white only.
+// Two cities side by side, split by a hairline: where the phone is (when known), then home. Black and white only.
 export function mount(el) {
   const root = h("div", { className: "weather" });
   el.append(root);
@@ -20,13 +20,13 @@ export function mount(el) {
   return subscribe((s) => {
     if (s.weather === shown && shown) return; // a new object arrives only when the weather refreshes
     shown = s.weather;
-    const cities = s.weather?.cities || [];
+    const cities = (s.weather?.cities || []).slice(0, 2); // the server also sends Mumbai for Zoro; two fit
     root.classList.toggle("stale", !!s.weather?.stale);
     root.replaceChildren(...(cities.length ? cities.map((c) =>
       h("div", { className: "w-city" },
         h("div", { className: "w-top" },
           h("div", {},
-            h("div", { className: "mono dim", textContent: c.city }),
+            h("div", { className: "mono dim", textContent: c.here && c.city !== "Here" ? `${c.city} · Here` : c.city }),
             h("div", { className: "w-temp", textContent: `${c.temp}°` }),
             h("div", { className: "w-label", textContent: c.label }),
             h("div", { className: "w-hilo mono dim", textContent: `H ${c.hi}°  ·  L ${c.lo}°` + (c.aqi != null ? `  ·  AQI ${c.aqi} ${c.aqi_label}` : "") })),

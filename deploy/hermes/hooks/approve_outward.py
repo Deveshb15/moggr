@@ -10,7 +10,7 @@ import re
 import sys
 
 # ponytail: a static list. Add a site here after logging Zoro in to it; move it to config if it grows past a handful.
-SIGNED_IN = ("google.com", "x.com", "twitter.com", "reddit.com")
+SIGNED_IN = ("google.com", "x.com", "twitter.com", "reddit.com", "github.com", "vercel.com")
 
 _SITE = re.compile(r"(?<![a-z0-9.-])(?:[a-z0-9-]+\.)*(" + "|".join(map(re.escape, SIGNED_IN)) + r")(?![a-z0-9-]|\.[a-z])", re.I)
 # Anything that clicks, types, submits or sends from the page. Matching a harmless click just means one extra "yes".

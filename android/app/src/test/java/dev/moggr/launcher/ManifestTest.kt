@@ -30,4 +30,12 @@ class ManifestTest {
         assertEquals("sensorLandscape", home().getAttributeNS(ns, "screenOrientation"))
         assertEquals("singleTask", home().getAttributeNS(ns, "launchMode"))
     }
+
+    @Test
+    fun locationIsCityLevelOnly() {
+        val perms = manifest.getElementsByTagName("uses-permission")
+        val names = (0 until perms.length).map { (perms.item(it) as Element).getAttributeNS(ns, "name") }
+        assertTrue("android.permission.ACCESS_COARSE_LOCATION" in names)
+        assertTrue(names.none { it == "android.permission.ACCESS_FINE_LOCATION" || it == "android.permission.ACCESS_BACKGROUND_LOCATION" })
+    }
 }

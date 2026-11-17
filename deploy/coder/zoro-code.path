@@ -1,0 +1,9 @@
+[Unit]
+Description=Start Zoro's code jobs when moggr queues one
+
+[Path]
+PathChanged=/srv/zoro/spool/kick
+Unit=zoro-code.service
+
+[Install]
+WantedBy=multi-user.target

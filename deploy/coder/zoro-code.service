@@ -1,0 +1,23 @@
+# Zoro's code jobs: one Claude Code run per queued job, as user coder (no Hermes or moggr secrets).
+# Started by zoro-code.path when moggr touches /srv/zoro/spool/kick. Install: see deploy/README.md "Claude Code".
+[Unit]
+Description=Zoro code jobs (Claude Code as coder)
+
+[Service]
+Type=oneshot
+User=coder
+Group=zoro
+UMask=0027
+Environment=HOME=/home/coder
+Environment=PATH=/home/coder/.local/bin:/opt/node/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/home/coder
+ExecStart=/usr/bin/python3 /opt/zoro/run.py
+# run.py stops each job at 45 minutes itself; a queue of several can take longer
+TimeoutStartSec=infinity
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+# every other home (hermes: .env, Hermes, moggr) is hidden; only coder's own is mounted back
+ProtectHome=tmpfs
+BindPaths=/home/coder
+ReadWritePaths=/home/coder /srv/zoro/spool

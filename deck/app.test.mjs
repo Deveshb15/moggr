@@ -737,3 +737,25 @@ test("a question cut by a thinking pause: Zoro waits without a chime and sends b
     globalThis.MediaRecorder = saved.rec;
   }
 });
+
+test("the phone's fix goes to the server only when it is new or really moved", async () => {
+  const { km, shouldSendHere } = await import("./store.js");
+  const delhi = { lat: 28.61, lon: 77.21, name: "Delhi" };
+  assert.ok(Math.abs(km(delhi, { lat: 19.08, lon: 72.88 }) - 1150) < 20);
+  assert.ok(shouldSendHere(null, delhi)); // the first fix
+  assert.ok(!shouldSendHere(delhi, { ...delhi })); // the same fix on the next refresh
+  assert.ok(!shouldSendHere(delhi, { ...delhi, lat: 28.6145 })); // ~500 m
+  assert.ok(shouldSendHere(delhi, { ...delhi, lat: 28.64 })); // ~3 km
+  assert.ok(shouldSendHere(delhi, { ...delhi, name: "New Delhi" }));
+  assert.ok(!shouldSendHere(delhi, null)); // no fix ("" from the bridge)
+});
+
+test("code-build notices speak only while you're at the desk", async () => {
+  const { shouldSpeak } = await import("./store.js");
+  const code = { speak: true, present_only: true };
+  assert.ok(shouldSpeak(code, 14, false));
+  assert.ok(!shouldSpeak(code, 14, true)); // away: shown, not spoken
+  assert.ok(!shouldSpeak(code, 4, false)); // quiet hours
+  assert.ok(shouldSpeak({ speak: true }, 14, true)); // reminders and meetings speak as before
+  assert.ok(!shouldSpeak({ speak: true, replay: true }, 14, false));
+});

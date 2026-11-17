@@ -145,8 +145,31 @@ export async function refreshPlaylists() {
   } catch {}
 }
 
+/** Distance in km between two {lat, lon}. */
+export function km(a, b) {
+  const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(x));
+}
+
+/** Whether the phone's fix is worth telling the server: the first one, a move of 2 km or more, or a new place name. */
+export function shouldSendHere(sent, fix) {
+  return !!fix && (!sent || sent.name !== fix.name || km(sent, fix) >= 2);
+}
+
+let sentHere = null; // the last fix the server took
+async function sendHere() {
+  let fix = null;
+  try { fix = JSON.parse(native?.location?.() || "null"); } catch {}
+  if (!shouldSendHere(sentHere, fix)) return;
+  try {
+    if ((await post("/api/location", { lat: fix.lat, lon: fix.lon, name: fix.name || "" })).ok) sentHere = fix;
+  } catch {} // the weather still refreshes; the next refresh tries again
+}
+
 export async function refreshWeather() {
   if (document.hidden && state.weather) return; // refreshed again when you come back
+  await sendHere(); // first, so the weather that follows is for where the phone is
   try {
     state.weather = await (await api("/api/weather")).json();
   } catch {
@@ -283,6 +306,9 @@ export const isQuiet = asleep;
 /** A notification replayed after a reconnect only shows if it's recent and wasn't dismissed. */
 export const shouldShow = (n, dismissed, nowSec = Date.now() / 1000) =>
   !dismissed.includes(n.id) && (!n.replay || nowSec - n.at < 15 * 60);
+/** A live notice is read aloud outside quiet hours; a present_only one (a code build's news) only while you're here. */
+export const shouldSpeak = (n, hour, away) => !!n.speak && !n.replay && !isQuiet(hour) && !(n.present_only && away);
+let away = false; // presence: nobody seen at the desk for a few minutes
 
 const DISMISSED = "moggr.dismissed";
 const dismissedIds = () => { try { return JSON.parse(localStorage.getItem(DISMISSED)) || []; } catch { return []; } };
@@ -308,8 +334,8 @@ function showNotice(n) {
   if (!n.replay && !isQuiet(new Date().getHours())) setAsleep(false);
   state.notice = n;
   emit();
-  native?.haptic();
-  if (n.speak && !n.replay && !isQuiet(new Date().getHours())) voice.announce(n.say?.length ? n.say : [n.title]);
+  if (!(n.present_only && away)) native?.haptic();
+  if (shouldSpeak(n, new Date().getHours(), away)) voice.announce(n.say?.length ? n.say : [n.title]);
 }
 
 /** Deck actions sent by the server: voice commands and Zoro's deck tools both arrive here. */
@@ -408,6 +434,6 @@ export function start() {
   connectEvents();
   startBattery();
   startPresence({ subscribe, log: vlog,
-    onAway: (away) => document.body.classList.toggle("away", away),
+    onAway: (on) => { away = on; document.body.classList.toggle("away", on); },
     onNudge: () => localNotice("Time to stretch", "You've been at the desk for an hour and a half.") });
 }

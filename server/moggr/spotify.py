@@ -75,6 +75,7 @@ class Spotify:
         self.device_name = device_name.lower()
         self._access, self._expires = "", 0.0
         self._ducked_from: int | None = None  # volume before Zoro started listening
+        self._resume = False  # music was playing when Zoro started listening: play it again if it stopped meanwhile
         self._limited_until = 0.0  # Spotify said "slow down": nobody calls it again before this
         self._granted: set[str] | None = None  # scopes the current token has; None until the first token
         self._last_device: str | None = None  # the device last seen playing, so play goes back there
@@ -237,6 +238,8 @@ class Spotify:
     async def control(self, action: str, value: int | bool | None = None) -> None:
         if action not in ACTIONS:
             raise SpotifyError(f"Unknown action {action!r}")
+        if action in ("pause", "toggle"):
+            self._resume = False  # asked for: a conversation's end must not undo it
         if action == "play":
             return await self.play()
         if self._on_mac() and action in ("pause", "toggle", "next", "previous", "volume", "seek", "shuffle", "repeat"):
@@ -274,20 +277,25 @@ class Spotify:
     async def duck(self, to: int = 20) -> None:
         """Lower the music while Zoro listens and speaks."""
         np = await self.now_playing()
+        self._resume = bool(np and np["is_playing"])
         vol = (np or {}).get("device", {}).get("volume")
-        if not np or not np["is_playing"] or vol is None or vol <= to:
+        if not self._resume or vol is None or vol <= to:
             return
         self._ducked_from = vol
         await self.control("volume", to)
 
     async def unduck(self, to: int = 20) -> None:
-        """Restore the music volume, unless someone changed it meanwhile (e.g. "Zoro, volume 50")."""
+        """Restore the music volume, unless someone changed it meanwhile (e.g. "Zoro, volume 50"), and play it again
+        if it stopped during the conversation without being asked to (asking to pause or stop clears _resume)."""
         before, self._ducked_from = self._ducked_from, None
-        if before is None:
+        resume, self._resume = self._resume, False
+        if before is None and not resume:
             return
         np = await self.now_playing()
-        if np and np["device"]["volume"] == to:
+        if before is not None and np and np["device"]["volume"] == to:
             await self.control("volume", before)
+        if resume and np and not np["is_playing"]:
+            await self.play()
 
     async def set_volume(self, vol: int) -> None:
         """Set the music volume; while Zoro has the music ducked, it becomes the level restored afterwards."""

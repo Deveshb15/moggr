@@ -164,8 +164,8 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def search_reports(query: str) -> dict:
-        """Search the research reports you made for Devesh earlier (the ones sent to Telegram). Use it whenever he
-        asks what earlier research found or recommended. query: the key words, e.g. "split keyboard price".
+        """Search the reports of background tasks and research you did for Devesh earlier (the ones sent to Telegram).
+        Use it whenever he asks what an earlier task or research found, or to pick up a task that stopped for him. query: the key words, e.g. "split keyboard price".
         Returns the best-matching reports in full. If matches is empty, all_reports lists every report's topic:
         retry with words from a fitting topic, or tell him there's no past research on that."""
         if reports is None:

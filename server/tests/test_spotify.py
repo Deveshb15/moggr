@@ -174,6 +174,33 @@ def test_unduck_respects_a_volume_change_made_meanwhile(tmp_path):
     assert vols == [20]
 
 
+def test_music_that_stopped_during_a_conversation_plays_again_unless_asked_to_pause(tmp_path):
+    state = {"v": 70, "playing": True}
+    calls = []
+    def volume(req):
+        state["v"] = int(req.url.params["volume_percent"]); return httpx.Response(204)
+    def pause(req):
+        calls.append("pause"); state["playing"] = False; return httpx.Response(204)
+    def play(req):
+        calls.append("play"); state["playing"] = True; return httpx.Response(204)
+    dev = httpx.Response(200, json={"devices": [{**MAC, "is_active": True}]})
+    routes = {("GET", "/v1/me/player"): lambda r: httpx.Response(200, json=_player(state["v"], state["playing"])),
+              ("PUT", "/v1/me/player/volume"): volume, ("PUT", "/v1/me/player/pause"): pause,
+              ("PUT", "/v1/me/player/play"): play, ("GET", "/v1/me/player/devices"): dev}
+    sp, _ = make(tmp_path, routes)
+    asyncio.run(sp.duck())
+    state["playing"] = False  # something else paused it while Zoro listened
+    asyncio.run(sp.unduck())
+    assert calls == ["play"] and state["v"] == 70
+    asyncio.run(sp.duck())
+    asyncio.run(sp.control("pause"))  # "Zoro, pause the music"
+    asyncio.run(sp.unduck())
+    assert calls == ["play", "pause"] and state["playing"] is False
+    asyncio.run(sp.duck())  # already paused when the conversation started: stays paused
+    asyncio.run(sp.unduck())
+    assert calls == ["play", "pause"]
+
+
 def test_duck_does_nothing_when_paused_or_already_quiet(tmp_path):
     vols = []
     sp, _ = make(tmp_path, {("GET", "/v1/me/player"): lambda r: httpx.Response(200, json=_player(70, playing=False)),

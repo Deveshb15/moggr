@@ -24,7 +24,7 @@ ACKS = {"aqi": "Checking the AQI.", "weather": "Checking the weather.", "score":
         "calendar": "Checking your calendar.", "reminder": "Setting that up.", "notes": "Checking your notes.",
         "memory": "Let me look back.", "music": "Finding that.", "news": "Checking the latest.",
         "search": "Looking that up.", "generic": "Checking.",
-        "research": ""}  # Hermes's own fixed line ("On it, I'll send it to you on Telegram.") is the acknowledgement
+        "research": ""}  # Hermes's own fixed line ("On it. I'll get back to you ...") is the acknowledgement
 
 # Word-boundary guards, checked in order: the first match names the acknowledgement.
 GUARDS = [

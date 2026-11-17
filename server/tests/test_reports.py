@@ -76,3 +76,28 @@ def test_search_reports_tool_answers_from_the_files_or_says_it_isnt_set_up(tmp_p
     assert "search isn" in str(call(mcp_tools.build(None, None, Hub()), "search_reports", {"query": "x"}))
     tools = mcp_tools.build(None, None, Hub(), reports=corpus(tmp_path))
     assert "Parix Corne MX" in str(call(tools, "search_reports", {"query": "split keyboard"}))
+
+
+def test_task_reports_are_searchable_like_research(tmp_path):
+    report(tmp_path, "t1", "task: GitHub account", "2026-11-17_08-00", "Created the GitHub account zoro-bot.")
+    got = reports.search(tmp_path, "github")["matches"]
+    assert [m["topic"] for m in got] == ["GitHub account"]
+
+
+def test_latest_reads_the_newest_run_of_one_job(tmp_path):
+    report(tmp_path, "t1", "task: x", "2026-11-17_08-00", "old run")
+    report(tmp_path, "t1", "task: x", "2026-11-17_09-00", "new run")
+    assert reports.latest(tmp_path, "t1") == "new run"
+    assert reports.latest(tmp_path, "nope") == "" and reports.latest(tmp_path, "../t1") == ""
+
+
+def test_summary_is_one_plain_sentence():
+    s = reports.summary
+    assert s("Found 3 keyboards. The K2 wins.\n\nMore") == "Found 3 keyboards."
+    assert s("# Report\n\n**Created** the [account](https://github.com/x) zoro-bot!") == "Created the account zoro-bot!"
+    assert s("- Needs you: approve the Google sign-in. Reply on Telegram.") == "Needs you: approve the Google sign-in."
+    long = s("word " * 100)
+    assert len(long) <= 161 and long.endswith("…")
+    assert s("") == "" and s("---\n| a | b |") == ""
+    assert s("3 keyboards under ₹5,000 fit. More.") == "3 keyboards under ₹5,000 fit."
+    assert s("1. Two picks stand out.") == "Two picks stand out." and s("> - quoted item.") == "quoted item."

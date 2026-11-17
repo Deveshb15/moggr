@@ -324,8 +324,16 @@ export function setAsleep(on) {
   native?.screen?.(on ? "sleep" : "awake");
   if (state.asleep === on) return;
   state.asleep = on;
-  if (!on) refreshSpotify();
+  if (!on) { refreshSpotify(); expireNotice(); } // a notice that waited through Sleep gets its few seconds now
   emit();
+}
+
+const NOTICE_MS = 4000; // a notice clears itself after this long on an awake screen
+let noticeTimer;
+function expireNotice() {
+  clearTimeout(noticeTimer);
+  const n = state.notice;
+  if (n) noticeTimer = setTimeout(() => { if (state.notice === n) dismissNotice(); }, NOTICE_MS);
 }
 
 function showNotice(n) {
@@ -334,6 +342,7 @@ function showNotice(n) {
   if (!n.replay && !isQuiet(new Date().getHours())) setAsleep(false);
   state.notice = n;
   emit();
+  expireNotice();
   if (!(n.present_only && away)) native?.haptic();
   if (shouldSpeak(n, new Date().getHours(), away)) voice.announce(n.say?.length ? n.say : [n.title]);
 }

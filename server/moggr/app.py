@@ -25,6 +25,7 @@ from .mac import ART_ID, MacLink
 from .auth import COOKIE, Auth
 from .events import Hub
 from .pages import Pages, run_cmd
+from .reports import latest, summary
 from .spotify import TRACK, Spotify, SpotifyError, changed
 from .voice import CHUNK, Sentences, Voice, strip_wake, transcribe_cloud, unfinished
 from .weather import Weather
@@ -33,7 +34,8 @@ from .code import Code
 log = logging.getLogger("moggr")
 # Zoro's fixed acknowledgements (deploy/hermes/SOUL-research.md says them word for word): kept as audio, so they
 # play the moment they're said instead of after a TTS wait.
-ACKS = ("On it, I'll send it to you on Telegram.", "On it, I'll tell you when it's live.", "On it, give me a minute.", "I couldn't start that.",
+ACKS = ("On it, I'll send it to you on Telegram.", "On it, I'll tell you when it's live.",
+        "On it.", "I'll get back to you when I have something.", "On it, give me a minute.", "I couldn't start that.",
         "That's already running.", "Cancelled.", "Done.", "More on screen.", "Sorry?", *filter(None, router.ACKS.values()))
 PENDING_MAX = 30   # undelivered desk exchanges prepended to one Hermes turn (older ones go in the idle flush)
 FLUSH_IDLE = 180   # seconds without any voice/chat turn before pending desk exchanges are sent to Hermes on their own
@@ -168,11 +170,18 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
             task.cancel()
         await http.aclose()
 
-    def research_notice(outcome: str, topic: str):
-        if outcome == "sent":
-            mcp_tools.notify(hub, "Research ready", f"{topic} is on Telegram.")
+    def research_notice(outcome: str, topic: str, job_id: str = ""):
+        """A background task ended: its first line on the deck (spoken only while Devesh is there), all of it on
+        Telegram. A task that stopped for him says so."""
+        line = summary(latest(reports, job_id)) if outcome == "sent" and reports else ""
+        if outcome != "sent":
+            title, body = f"{topic} failed", "Details are on Telegram."
+        elif line.lower().startswith("needs you"):
+            need = line.split(":", 1)[-1].strip()
+            title, body = f"{topic} needs you", need[:1].upper() + need[1:] or "Details are on Telegram."
         else:
-            mcp_tools.notify(hub, "Research failed", f"{topic}. Details are on Telegram.")
+            title, body = topic, line or "It's on Telegram."
+        mcp_tools.notify(hub, title, body, present_only=True)
 
     def meeting_soon(event: dict):
         at = event["start"].astimezone(ZoneInfo("Asia/Kolkata")).strftime("%-I:%M %p")

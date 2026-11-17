@@ -187,8 +187,11 @@ class Reporter:
             now = self.clock()
             if force or changed(self.last, state, now - self.last_at) or now - self.sent_at > HEARTBEAT:
                 try:
-                    self.server.call("POST", "/mac/state", state)
+                    reply = self.server.call("POST", "/mac/state", state)
                     self.sent_at = now
+                    if isinstance(reply, dict) and reply.get("need_art"):  # the server dropped it since (it keeps a few)
+                        self.uploaded.discard(state["art_id"])
+                        self.upload_art(state["art_id"])
                 except (OSError, ValueError) as e:  # offline or the server restarting: the next report retries
                     log.info("state not sent: %s", e)
                     self.uploaded.clear()  # a restarted server has lost its artwork: send it again

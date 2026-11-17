@@ -54,6 +54,15 @@ def test_mac_state_is_pushed_to_the_deck_in_spotifys_shape(mac_client):
     assert "evil" not in c.app.state.spotify.mac.state
 
 
+def test_the_helper_is_asked_again_for_a_cover_the_server_no_longer_has(mac_client):
+    c, _ = mac_client
+    song = {"title": "head first", "playing": True, "art_id": "d25647a1db43907c"}
+    assert c.post("/mac/state", headers=TOKEN, json=song).json()["need_art"] is True
+    c.post("/mac/art?id=d25647a1db43907c", headers={**TOKEN, "Content-Type": "image/jpeg"}, content=b"jpg")
+    assert c.post("/mac/state", headers=TOKEN, json=song).json()["need_art"] is False
+    assert c.post("/mac/state", headers=TOKEN, json={"title": "x"}).json()["need_art"] is False
+
+
 def test_with_the_mac_online_playback_goes_there_and_spotify_is_not_polled(mac_client):
     c, calls = mac_client
     sp = c.app.state.spotify

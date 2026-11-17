@@ -210,9 +210,10 @@ img.art-lg:not([src]) { visibility: hidden; } /* a cover still loading (the bran
 /* another app than Spotify: only what works for it (previous, play, next); the bar shows progress but doesn't drag */
 .music.other .m-actions, .music.other .t-shuffle, .music.other .t-repeat, .music.other .volwrap { display: none; }
 .music.other .seek { pointer-events: none; }
-/* Spotify: its cover, blurred, behind the whole view; veiled in the face colour so the face's inks still read on it */
-.m-backdrop { position: absolute; inset: -60px; z-index: -1; background: center / cover no-repeat; filter: blur(40px) saturate(1.2); transform: translateZ(0); }
-.m-backdrop::after { content: ""; position: absolute; inset: 0; background: var(--face); opacity: 0.45; }
+/* Music playing Spotify: the cover, blurred, behind the whole screen (the dock too), under a black veil (app.js) */
+.backdrop { position: fixed; inset: -60px; z-index: -1; background: center / cover no-repeat; filter: blur(40px) saturate(1.2); transform: translateZ(0); }
+.backdrop::after { content: ""; position: absolute; inset: 0; background: #000; opacity: 0.55; }
+body.blurred { background: transparent; }
 .m-meta { height: 100%; min-width: 0; display: flex; flex-direction: column; }
 /* the top row is 44px for its buttons, but its text is 16px: pulled up 14px so the text, not the row, meets the art's
    top edge, and the buttons centre on that line. The last glyph ends on the column's right edge. */

@@ -158,8 +158,7 @@ export function mount(el) {
     h("div", { className: "idle-poster" }, idleTitle, idleSub, h("div", { className: "idle-actions" }, idleLink, idleSearch, idleAsk)));
   const idleBody = h("div", { className: "idle-body" }, idleText, idleShelf);
   const idle = h("div", { className: "music-idle", hidden: true }, idleBody);
-  const backdrop = h("div", { className: "m-backdrop", ariaHidden: "true", hidden: true }); // Spotify only: its cover, blurred
-  el.append(backdrop, player, idle);
+  el.append(player, idle);
 
   // ---- seek: the bar follows your finger, and Spotify is told once you let go ----
   let seeking = false;
@@ -402,9 +401,6 @@ export function mount(el) {
     if (open && (connect || playing !== !player.hidden)) closeOpen(); // the panel's host is about to swap
     player.hidden = !playing;
     idle.hidden = playing;
-    const blurred = playing && isSpotify(np) && np.art ? `url("${np.art}")` : "";
-    backdrop.hidden = !blurred;
-    if (backdrop.style.backgroundImage !== blurred) backdrop.style.backgroundImage = blurred;
     open?.box.classList.toggle("blocked", view.state !== "playing" && view.state !== "idle");
     open?.mini?.update(np);
     const shelfNow = shelfItems(s);

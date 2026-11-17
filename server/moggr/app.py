@@ -667,7 +667,8 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         state["brand"] = await brand_marks.lookup(state.get("site"), state.get("app"))
         spotify.mac.update(state)
         hub.publish("spotify", connected=True, now=spotify.mac.now_playing())
-        return {"ok": True}
+        # it keeps only the last ARTS covers: a song played hours ago comes back without its cover, so ask for it again
+        return {"ok": True, "need_art": bool(state.get("art_id")) and state["art_id"] not in spotify.mac.arts}
 
     @app.post("/mac/art")
     async def mac_art(request: Request, id: str):

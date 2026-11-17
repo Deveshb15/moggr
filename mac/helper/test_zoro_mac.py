@@ -81,6 +81,21 @@ class Reporting(unittest.TestCase):
         r.report({**song, "elapsed": 9})
         self.assertEqual(uploads, ["/mac/art?id=abc123"] * 2)
 
+    def test_artwork_the_server_dropped_is_sent_again(self):
+        uploads = []
+
+        class FakeServer:
+            def call(self, method, path, body=None, timeout=15):
+                return {"ok": True, "need_art": len(uploads) < 2}
+
+            def upload(self, path, mime, data):
+                uploads.append(path)
+        r = z.Reporter(FakeServer(), extras=lambda: {}, art=lambda: ("abc123", "image/jpeg", b"jpg"))
+        song = {"title": "Lofi", "app": "com.brave.Browser", "playing": True, "art_id": "abc123"}
+        r.report(song)                       # uploaded, but the server says it's missing (it was evicted): again
+        r.report(song, force=True)           # the server has it now: nothing more
+        self.assertEqual(uploads, ["/mac/art?id=abc123"] * 2)
+
     def test_errors_from_the_library_count_as_nothing_playing(self):
         self.assertEqual(z.parse('{"error": "MediaRemote unavailable"}'), {})
         self.assertEqual(z.parse("garbage"), {})

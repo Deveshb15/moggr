@@ -9,9 +9,9 @@ import * as world from "./apps/world.js";
 import * as zoro from "./apps/zoro.js";
 import { h, html, icons } from "./lib/icons.js";
 import { backAction, routeFromHash } from "./lib/route.js";
-import { faceFromHex, faceFromPixels, resolveFace, tokens } from "./lib/faces.js";
+import { faceFromHex, faceFromPixels, mix, resolveFace, tokens } from "./lib/faces.js";
 import { hhmm } from "./lib/time.js";
-import { artMode, dismissNotice, native, setAsleep, start, state, subscribe, voice } from "./store.js";
+import { artMode, dismissNotice, isSpotify, native, setAsleep, start, state, subscribe, voice } from "./store.js";
 
 const APPS = { home, music, clock, zoro, weather, world, focus, apps, launcher };
 const view = document.getElementById("view");
@@ -55,11 +55,19 @@ function readCover(url) {
   img.src = url;
 }
 let faceKey = "";
+const backdrop = h("div", { className: "backdrop", ariaHidden: "true", hidden: true });
 const themeMeta = document.querySelector('meta[name="theme-color"]');
 function paintFace() {
   const np = state.spotify?.now, mode = artMode(np);
   if (mode === "art") readCover(np.art);
-  const coverFace = mode === "brand" ? faceFromHex(np.brand.hex) : mode === "art" ? covers.get(np.art) : null; // Netflix: its red
+  let coverFace = mode === "brand" ? faceFromHex(np.brand.hex) : mode === "art" ? covers.get(np.art) : null; // Netflix: its red
+  // Music playing Spotify: its cover, blurred, behind the whole screen (the dock too) under a black veil; the face goes
+  // dark in the cover's colour so its inks are light (also before the cover's colour is read)
+  const blur = route === "music" && mode === "art" && isSpotify(np) ? `url("${np.art}")` : "";
+  backdrop.hidden = !blur;
+  if (backdrop.style.backgroundImage !== blur) backdrop.style.backgroundImage = blur;
+  document.body.classList.toggle("blurred", !!blur);
+  if (blur) coverFace = { face: mix(coverFace?.face || "#2a2a2e", "#000000", 0.7), ink: "#ffffff" };
   // Home follows the media only while it plays; Music is the media's own screen, so its colour holds while paused too
   // (the art and the face must never clash).
   const showing = !!np?.is_playing || (route === "music" && !!np?.title);
@@ -207,7 +215,7 @@ view.addEventListener("touchstart", (e) => { const t = e.touches[0]; swipe = t.c
 view.addEventListener("touchend", (e) => { if (swipe != null && e.changedTouches[0].clientX - swipe > 80) go("home"); swipe = null; });
 
 document.body.prepend(dock);
-document.body.append(pill, notice, sleepCover);
+document.body.append(backdrop, pill, notice, sleepCover);
 window.addEventListener("hashchange", render);
 window.addEventListener("moggr:pins", renderPins);
 // The dock shows minutes, so wake once a minute, on the minute.

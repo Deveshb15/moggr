@@ -7,9 +7,23 @@ from pathlib import Path
 
 import httpx
 
-# MOGGR_CITIES="Name:lat:lon,Name:lat:lon"
-CITIES = [(n.strip(), float(lat), float(lon)) for n, lat, lon in (c.rsplit(":", 2) for c in os.environ.get(
-    "MOGGR_CITIES", "Bangalore:12.97:77.59,Mumbai:19.08:72.88").split(",") if c.strip())]
+
+def cities(raw: str) -> list[tuple[str, float, float]]:
+    """MOGGR_CITIES: "Name:lat:lon,Name:lat:lon"."""
+    out = []
+    for c in filter(str.strip, raw.split(",")):
+        parts = c.rsplit(":", 2)
+        try:
+            ok = len(parts) == 3 and parts[0].strip() and abs(float(parts[1])) <= 90 and abs(float(parts[2])) <= 180
+        except ValueError:
+            ok = False
+        if not ok:  # also catches nan
+            raise ValueError(f"MOGGR_CITIES: expected Name:lat:lon, got {c.strip()!r}")
+        out.append((parts[0].strip(), float(parts[1]), float(parts[2])))
+    return out
+
+
+CITIES = cities(os.environ.get("MOGGR_CITIES", "Bangalore:12.97:77.59,Mumbai:19.08:72.88"))
 NEAR_KM = 30  # the phone this close to a fixed city: that city's row uses the phone's spot, under the city's name
 TTL = 600
 URL = "https://api.open-meteo.com/v1/forecast"

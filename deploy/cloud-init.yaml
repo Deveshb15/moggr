@@ -2,7 +2,7 @@
 # Base hardening for hermes-desk (plan U1). Hermes/moggr install happens over SSH afterwards.
 package_update: true
 package_upgrade: true
-packages: [ufw, unattended-upgrades, git, curl, build-essential, python3-venv, ffmpeg, debian-keyring, debian-archive-keyring, apt-transport-https]
+packages: [ufw, unattended-upgrades, git, curl, gpg, build-essential, python3-venv, ffmpeg, debian-keyring, debian-archive-keyring, apt-transport-https]
 users:
   - default
   - name: hermes

@@ -21,7 +21,7 @@ DECK_APPS = ["home", "music", "clock", "zoro", "weather", "world", "focus", "app
 
 def notify(hub: Hub, title: str, body: str = "", speak: bool = True, present_only: bool = False) -> None:
     """A deck notice: shown on the desk and, with speak, read aloud (also used by the research watcher).
-    present_only: spoken only while presence sees Devesh at the desk (code-build news)."""
+    present_only: spoken only while presence sees the owner at the desk (code-build news)."""
     split = Sentences()
     hub.publish("notify", id=uuid.uuid4().hex[:12], at=int(time.time()), title=title, body=body,
                 speak=bool(speak), present_only=present_only, say=split.feed(f"{title}. {body} ") + split.flush())
@@ -72,8 +72,8 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def desk_weather() -> dict:
-        """Current weather, today's high/low, the next hours and air quality (US AQI). The first entry is where Devesh
-        is right now (the deck's phone travels with him; here=true), then Bangalore and Mumbai."""
+        """Current weather, today's high/low, the next hours and air quality (US AQI). The first entry is where the owner
+        is right now (the deck's phone travels with them; here=true), then the fixed cities (MOGGR_CITIES)."""
         return await weather.get()
 
     @mcp.tool()
@@ -121,10 +121,10 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def publish_page(title: str, content: str, notify: bool = True) -> str:
-        """Publish a web page Devesh asked for and get its link. content: a full HTML page (preferred), or plain
-        text / Markdown, which is shown as a simple readable page. notify=true also sends the link to Devesh on
+        """Publish a web page the owner asked for and get its link. content: a full HTML page (preferred), or plain
+        text / Markdown, which is shown as a simple readable page. notify=true also sends the link to the owner on
         Telegram. The link is unlisted, not private: never include email contents, addresses, phone numbers,
-        calendar details or anything remembered about other people unless Devesh asked for that exact page."""
+        calendar details or anything remembered about other people unless the owner asked for that exact page."""
         if pages is None:
             return "error: page publishing isn't set up"
         try:
@@ -137,9 +137,9 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
     @mcp.tool()
     async def code_task(project: str, instruction: str) -> str:
         """Hand code work to Claude Code: building or changing a website, a script, an app, fixing code. It runs in
-        the background; a website is deployed when done and the link goes to Devesh on Telegram. project: a short
+        the background; a website is deployed when done and the link goes to the owner on Telegram. project: a short
         name, the same one for every follow-up on that work (e.g. "hello"); a follow-up continues where the
-        last run left off. For a change to an existing project, use its name exactly as code_status lists it. instruction: self-contained, what to build or change and anything Devesh said about it;
+        last run left off. For a change to an existing project, use its name exactly as code_status lists it. instruction: self-contained, what to build or change and anything the owner said about it;
         never include passwords or keys. Returns "queued ..." on success."""
         if code is None:
             return "error: Claude Code isn't set up"
@@ -147,7 +147,7 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def code_status(project: str = "") -> str:
-        """Where Devesh's code projects stand: waiting to start, running, live (with the link), done, waiting for
+        """Where the owner's code projects stand: waiting to start, running, live (with the link), done, waiting for
         you (with the question Claude Code asked) or failed (with why). project: one project's name, or empty for
         all of them, newest first."""
         if code is None:
@@ -158,24 +158,24 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
     async def code_login(service: str) -> str:
         """Connect Claude Code to your own GitHub or Vercel account (service: github or vercel), after you have
         signed up in your browser. Returns a page and a one-time code: open that page in your browser, enter the
-        code and approve. The code is single-use; never ask Devesh for a password or token instead."""
+        code and approve. The code is single-use; never ask the owner for a password or token instead."""
         if code is None:
             return "error: Claude Code isn't set up"
         return await code.login(service.strip().lower())
 
     @mcp.tool()
     async def search_reports(query: str) -> dict:
-        """Search the reports of background tasks and research you did for Devesh earlier (the ones sent to Telegram).
-        Use it whenever he asks what an earlier task or research found, or to pick up a task that stopped for him. query: the key words, e.g. "split keyboard price".
+        """Search the reports of background tasks and research you did for the owner earlier (the ones sent to Telegram).
+        Use it whenever they ask what an earlier task or research found, or to pick up a task that stopped for them. query: the key words, e.g. "split keyboard price".
         Returns the best-matching reports in full. If matches is empty, all_reports lists every report's topic:
-        retry with words from a fitting topic, or tell him there's no past research on that."""
+        retry with words from a fitting topic, or tell them there's no past research on that."""
         if reports is None:
             return {"error": "report search isn't set up"}
         return await asyncio.to_thread(search, reports, query)
 
     @mcp.tool()
     async def todays_meetings() -> dict:
-        """Devesh's meetings for the next 12 hours (title, or "Busy" when only free/busy is shared; start in your time zone).
+        """The owner's meetings for the next 12 hours (title, or "Busy" when only free/busy is shared; start in your time zone).
         connected=false means Google Calendar isn't connected yet: say so instead of guessing."""
         if meetings is None or "upcoming" not in meetings:
             return {"connected": False, "meetings": []}
@@ -185,8 +185,8 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def save_note(text: str) -> str:
-        """Save a note when Devesh says "note that ...", "make a note ..." or "jot down ...". text: the note itself
-        in his words, without the "note that". Then confirm in a few words."""
+        """Save a note when the owner says "note that ...", "make a note ..." or "jot down ...". text: the note itself
+        in their words, without the "note that". Then confirm in a few words."""
         if notes is None:
             return "error: notes aren't set up"
         try:
@@ -197,7 +197,7 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def search_notes(query: str = "") -> dict:
-        """Find Devesh's saved notes. query: key words ("passport", "gift ideas"); empty gives the newest notes.
+        """Find the owner's saved notes. query: key words ("passport", "gift ideas"); empty gives the newest notes.
         Each note has its time and text. If nothing matches, say you have no note about that."""
         if notes is None:
             return {"error": "notes aren't set up"}

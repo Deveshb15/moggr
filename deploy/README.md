@@ -11,6 +11,7 @@ What the author runs, and what was measured along the way, is in [docs/build-log
 - Model keys for Hermes: an Anthropic key (the defaults use Claude Haiku 5.5, with Claude Sonnet 5.5 for sub-agents), and optionally a fallback provider.
 - `OPENAI_API_KEY` for fast speech-to-text (about 1 s). Without it, moggr uses local Whisper, which is slower.
 - An Android phone (Android 12+, arm64) to act as the desk screen. Any browser also works for the screen, without the wake word.
+- To build the launcher: JDK 21, the Android SDK (platform 36) and `adb`. Android Studio ships all three.
 
 ## 1. Base server
 
@@ -24,6 +25,7 @@ As root, let `hermes` keep services running after logout: `loginctl enable-linge
 
 ```sh
 sudo -iu hermes
+export XDG_RUNTIME_DIR=/run/user/$(id -u)   # sudo doesn't set it; systemctl --user needs it
 # install Hermes (see its README), then:
 hermes gateway install          # systemd user unit hermes-gateway
 ```
@@ -51,7 +53,7 @@ Set up `~/.hermes`:
 
   In each part, replace `TELEGRAM_OWNER` with your chat from `hermes send --list telegram`. A part that mentions Telegram needs Hermes's Telegram gateway set up.
 
-Restart with `systemctl --user restart hermes-gateway`. Logs: `journalctl --user -u hermes-gateway`.
+Restart with `systemctl --user restart hermes-gateway`. Logs: `journalctl --user -u hermes-gateway`. Both need `XDG_RUNTIME_DIR` set, as above.
 
 ## 3. moggr-server
 
@@ -60,11 +62,12 @@ As `hermes`:
 ```sh
 git clone https://github.com/Deveshb15/moggr ~/moggr
 curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"   # uv, for this shell
 cd ~/moggr/server && uv sync --frozen --no-dev --extra voice
 cp ../deploy/env.example ../.env && chmod 600 ../.env   # then fill it in
 ```
 
-[`env.example`](env.example) lists every setting. These are required: `MOGGR_SECRET`, `MOGGR_MCP_TOKEN`, `HERMES_KEY` (your `API_SERVER_KEY`) and `MOGGR_PUBLIC_URL`. Also set `MOGGR_OWNER`, `MOGGR_TZ` and `MOGGR_CITIES` to your own.
+[`env.example`](env.example) lists every setting. These are required: `MOGGR_SECRET`, `MOGGR_MCP_TOKEN`, `HERMES_KEY` (your `API_SERVER_KEY`) and `MOGGR_PUBLIC_URL`. Also set `MOGGR_OWNER`, `MOGGR_TZ` and `MOGGR_CITIES` to your own, and `MOGGR_HERMES_BIN` to the full path of `hermes` (`command -v hermes`), because systemd doesn't search your login PATH. Values with spaces need quotes.
 
 Speech models go in `MOGGR_MODELS` (default `/home/hermes/moggr/models`). Text-to-speech needs Kokoro's `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` from the [kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases). Whisper downloads itself into `models/whisper` the first time it runs.
 
@@ -75,7 +78,7 @@ cp /home/hermes/moggr/deploy/systemd/moggr-server.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now moggr-server
 ```
 
-After restarting `moggr-server`, also restart Hermes (`systemctl --user restart hermes-gateway` in a login shell as `hermes`). Hermes can otherwise lose moggr's tools for a few minutes.
+After the first start, and after every restart of `moggr-server`, also restart Hermes (the command is under Updating). Hermes connects to moggr's tools when it starts, so on first install it has none until then.
 
 ## 4. HTTPS
 
@@ -88,7 +91,7 @@ Check it: `curl https://your.domain/health` should print `{"ok":true}`.
 Every screen pairs once with a single-use link:
 
 ```sh
-sudo -iu hermes bash -c 'cd ~/moggr/server && set -a && . ../.env && uv run --frozen python -m moggr.pair'
+sudo -iu hermes bash -c 'cd ~/moggr/server && set -a && . ../.env && ~/.local/bin/uv run --no-sync python -m moggr.pair'
 ```
 
 Open the printed link on the phone or in a browser. It sets a long-lived cookie and opens the deck. Rotating `MOGGR_SECRET` unpairs every screen.
@@ -104,30 +107,50 @@ echo "moggr.host=your.domain" >> local.properties   # the build fails until this
 ./gradlew installDebug                               # phone connected over adb
 ```
 
-Then set moggr as the phone's home app, and pair it (step 5) from inside the launcher. See [android/README.md](../android/README.md) for the wake word and tuning.
+Then set moggr as the phone's home app. The launcher has no address bar, so send it the pairing link from step 5 over adb:
+
+```sh
+adb shell am start -n dev.moggr.launcher/.HomeActivity -a android.intent.action.VIEW -d 'https://your.domain/pair?code=...'
+```
+
+ See [android/README.md](../android/README.md) for the wake word and tuning.
 
 ## 7. Spotify (optional)
 
-Create an app at developer.spotify.com with the redirect URI `https://your.domain/spotify/callback`. Put its id and secret in `.env` as `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` and `SPOTIFY_REDIRECT_URI`, restart, then open Music on the deck and connect.
+Playback control needs Spotify Premium. Create an app at developer.spotify.com with the redirect URI `https://your.domain/spotify/callback`. Put its id and secret in `.env` as `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` and `SPOTIFY_REDIRECT_URI`, restart, then open Music on the deck and connect.
 
 ## 8. Mac helper (optional)
 
-The helper plays music through your Mac's media keys and Spotify's AppleScript, and shows what any Mac app is playing. It avoids Spotify's Web API rate limits. Set `MOGGR_MAC_TOKEN` in `.env` (`openssl rand -hex 24`), restart, then on the Mac:
+The helper plays music through your Mac's media keys and Spotify's AppleScript, and shows what any Mac app is playing. It avoids Spotify's Web API rate limits. Set `MOGGR_MAC_TOKEN` in `.env` (`openssl rand -hex 24`), restart, then on the Mac, with the same token:
 
 ```sh
+MOGGR_MAC_TOKEN=...   # the value from the server's .env
 printf %s "$MOGGR_MAC_TOKEN" | mac/helper/install.sh https://your.domain
 ```
 
 ## 9. Pages and Claude Code jobs (optional)
 
-- **Pages**: Zoro can publish a page with `publish_page` to Cloudflare Pages. Make a Pages project and an API token with Pages: Edit only, then set `MOGGR_PAGES_PROJECT`, `MOGGR_PAGES_URL`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. It needs Node 22 on the server, because wrangler runs through `npx`.
-- **Claude Code jobs**: "build me a site that…" runs Claude Code as a separate `coder` user, which holds none of moggr's or Hermes's secrets. Install Claude Code for `coder`, then copy the files:
-  - `coder/run.py` to `/opt/zoro/run.py`
-  - `coder/managed-settings.json` to `/etc/claude-code/managed-settings.json`
-  - `coder/CLAUDE.md` to `/home/coder/.claude/CLAUDE.md`
-  - `coder/zoro-code.{path,service}` to `/etc/systemd/system/`
+- **Pages**: Zoro can publish a page with `publish_page` to Cloudflare Pages. Make a Pages project and an API token with Pages: Edit only, then set `MOGGR_PAGES_PROJECT`, `MOGGR_PAGES_URL`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. It needs Node 22 on the server with `npx` in `/usr/bin` or `/usr/local/bin` (for example from NodeSource's apt repo), because wrangler runs through `npx` and systemd only searches those.
+- **Claude Code jobs**: "build me a site that…" runs Claude Code as a separate `coder` user, which holds none of moggr's or Hermes's secrets. Needs Pages and `MOGGR_TELEGRAM_TO` (the finished job is reported there). As root:
 
-  Set your time zone in `zoro-code.service`. Create `/srv/zoro/spool`, owned by the group `zoro` (`coder` and `hermes`), set `MOGGR_CODE_SPOOL=/srv/zoro/spool`, and enable `zoro-code.path`. Needs Pages.
+  ```sh
+  groupadd zoro && useradd -m -s /bin/bash -g zoro coder && usermod -aG zoro hermes
+  chmod 750 /home/coder                              # hermes (group zoro) reads job results here
+  install -d -o coder -g zoro -m 2770 /srv/zoro/spool
+  mkdir -p /opt/zoro /etc/claude-code /home/coder/.claude
+  cp /home/hermes/moggr/deploy/coder/run.py /opt/zoro/run.py
+  cp /home/hermes/moggr/deploy/coder/managed-settings.json /etc/claude-code/
+  cp /home/hermes/moggr/deploy/coder/CLAUDE.md /home/coder/.claude/ && chown -R coder:zoro /home/coder/.claude
+  cp /home/hermes/moggr/deploy/coder/zoro-code.{path,service} /etc/systemd/system/
+  ```
+
+  Set your time zone in `/etc/systemd/system/zoro-code.service` (`MOGGR_TZ`). Then install Claude Code as `coder` and sign in once (`sudo -iu coder`, then Claude Code's installer and `claude`). Optionally sign `coder` in to `gh` and `vercel` too, if jobs should push to GitHub or deploy there. Finally:
+
+  ```sh
+  systemctl daemon-reload && systemctl enable --now zoro-code.path
+  ```
+
+  Set `MOGGR_CODE_SPOOL=/srv/zoro/spool` in `.env` and restart `moggr-server`. The Pages token must be able to create projects, because each site gets its own.
 
 ## Updating
 
@@ -139,10 +162,12 @@ sudo -iu hermes XDG_RUNTIME_DIR=/run/user/$(id -u hermes) systemctl --user resta
 
 ## Tests
 
+From the repo root:
+
 ```sh
-cd server && uv run pytest                       # server
+(cd server && uv run pytest)                     # server
 node --test deck/app.test.mjs                    # deck
 python3 -m unittest discover -s deploy/hermes/hooks
 python3 -m unittest discover -s deploy/coder
-cd android && ./gradlew testDebugUnitTest        # launcher
+(cd android && ./gradlew testDebugUnitTest)      # launcher; needs JDK 21
 ```

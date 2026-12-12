@@ -64,12 +64,14 @@ You don't need a phone, a server or Hermes for this. You need [uv](https://docs.
 ```sh
 git clone https://github.com/Deveshb15/moggr && cd moggr/server
 export MOGGR_SECRET=$(openssl rand -hex 32) MOGGR_MCP_TOKEN=local HERMES_KEY=none \
-       MOGGR_DATA=/tmp/moggr-data MOGGR_PUBLIC_URL=http://127.0.0.1:8000 MOGGR_TZ=Europe/London
+       MOGGR_DATA=/tmp/moggr-data MOGGR_PUBLIC_URL=http://127.0.0.1:8000 MOGGR_TZ=Europe/London \
+       MOGGR_CITIES="London:51.51:-0.13,New York:40.71:-74.01"
 uv run uvicorn moggr.app:main --factory --port 8000 &
-uv run python -m moggr.pair   # open the printed link
+until curl -sf http://127.0.0.1:8000/health >/dev/null; do sleep 1; done   # first run installs packages
+uv run python -m moggr.pair   # open the printed link in Chrome or Firefox
 ```
 
-Clock, weather, world clocks and focus all work. Talking to Zoro needs Hermes, and Music needs Spotify keys.
+Safari won't keep the pairing cookie over plain `http`, so use another browser locally. Clock, weather, world clocks and focus all work. Talking to Zoro needs Hermes, and Music needs Spotify keys.
 
 ## Run your own
 
@@ -89,13 +91,15 @@ These are still set in code:
 - **The name "Zoro" and the wake phrase.** They are in the prompts, the server's fast lane and `android/app/src/main/assets/kws/keywords.txt` (see [android/README.md](android/README.md)).
 - **Quiet hours (3–9 am)**, when nothing is spoken. They are in `deck/lib/time.js`, `deck/store.js` and `server/moggr/code.py`.
 - **The world-clock cities** are in `deck/lib/time.js`, and **the faces** are in `deck/lib/faces.js`.
+- **Named-city weather by voice** answers instantly only for Bangalore and Mumbai (`server/moggr/intents.py`); questions about other cities go to Hermes instead, which is slower. The Weather screen shows the first two `MOGGR_CITIES`.
+- **Local Whisper's hint words** (`VOCAB`, `KEYWORDS` in `server/moggr/voice.py`) name Indian cities. Cloud speech-to-text uses `MOGGR_STT_PROMPT` instead.
 
 ## Tests
 
 ```sh
-cd server && uv run pytest
+(cd server && uv run pytest)
 node --test deck/app.test.mjs
-cd android && ./gradlew testDebugUnitTest
+(cd android && ./gradlew testDebugUnitTest)   # needs JDK 21
 ```
 
 ## Status

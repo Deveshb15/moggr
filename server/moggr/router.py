@@ -1,7 +1,7 @@
 """Routes a voice turn the fast lane didn't take: straight to Hermes (with a spoken acknowledgement), answered by a fast
 model, ignored as background talk, or "Sorry?".
 
-Code decides first (the guard): anything about Devesh, anything current, anything that does something goes to Hermes,
+Code decides first (the guard): anything about the owner, anything current, anything that does something goes to Hermes,
 which has the memory and the tools. Only the rest reaches the fast model, and code checks what it says. When in doubt,
 Hermes. (A realtime model that decided all this itself answered "Truly right now." to "What's the AQI right now?".)
 """
@@ -39,18 +39,18 @@ GUARDS = [
     ("music", r"\b(songs?|music|playlist|album|artist|spotify|track)\b"),
     ("news", r"\b(news|headlines?|latest|happening|price|prices|cost|stocks?|bitcoin|sensex|nifty)\b"),
     ("search", r"\b(search|look up|google|find out|who is|what's new)\b"),
-    # anything about Devesh, anything time-bound, anything that acts: Hermes, with a plain "Checking."
+    # anything about the owner, anything time-bound, anything that acts: Hermes, with a plain "Checking."
     ("generic", r"\b(my|mine|i'm|i am|i have|today|tonight|tomorrow|yesterday|this (week|month|year)|last night|now|"
                 r"currently|still|send|message|text|email|call|book|order|buy|add|delete|remove|cancel|create|turn "
                 r"(on|off)|set up|share|post|publish|research|telegram)\b"),
 ]
 GUARD_RES = [(k, re.compile(p)) for k, p in GUARDS]
 
-SYSTEM = """You route one spoken request for Zoro, a voice assistant on Devesh's desk. Reply with exactly one line:
+SYSTEM = """You route one spoken request for Zoro, a voice assistant on its owner's desk. Reply with exactly one line:
 SELF <category> <reply>  — ONLY for these categories: greeting, thanks, maths, conversion, general (timeless general
   knowledge, definitions, a joke, a name or idea suggestion). <reply> is what Zoro says aloud: one short sentence,
   two at most. No greeting, no name, no follow-up question, no offer.
-HERMES <key>  — anything about Devesh (Devesh's life, plans, memory, files), anything current or that changes, any action,
+HERMES <key>  — anything about the owner (their life, plans, memory, files), anything current or that changes, any action,
   or anything you are unsure about. <key> is one of: aqi weather score calendar reminder notes memory music news
   search research generic.
 UNCLEAR  — the transcript is garbled, cut off or makes no sense.
@@ -100,7 +100,7 @@ async def route(http: httpx.AsyncClient, key: str, text: str, *, follow_up: bool
         return ("HERMES", "generic")
     context = ""
     if memory:
-        context += "What Zoro knows about Devesh (for tone only; personal questions still go to HERMES):\n" + memory + "\n\n"
+        context += "What Zoro knows about its owner (for tone only; personal questions still go to HERMES):\n" + memory + "\n\n"
     if recent:
         context += "This conversation so far:\n" + "\n".join(recent) + "\n\n"
     body = {"model": MODEL, "max_tokens": 80, "thinking": {"type": "disabled"},

@@ -28,7 +28,7 @@ export function react(el, kind = "blink", ms = kind === "happy" ? 1400 : 700) {
 /** How wide the eyes open while listening (0..1), from a mic level relative to the room's floor. */
 export const openness = (rms, floor) => Math.min(1, Math.max(0, (rms - floor * 1.5) / (floor * 6 + 0.02)));
 
-const SUGGESTIONS = ["Play some lo-fi on my Mac", "What's the weather in Mumbai?", "Skip this song"];
+const SUGGESTIONS = ["Play some lo-fi on my Mac", "What's the weather like?", "Skip this song"];
 
 export function mount(el) {
   const list = h("div", { className: "transcript" });

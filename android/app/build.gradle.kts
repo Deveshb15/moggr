@@ -9,6 +9,8 @@ val moggrHost = (findProperty("moggr.host") as String?)
     ?: Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) } }
         .getProperty("moggr.host")
     ?: error("Set moggr.host=<your domain> in android/local.properties")
+// a bare host name: no scheme, path or port, since Bridge.kt trusts exactly https://<host>/
+check(Regex("[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+").matches(moggrHost)) { "moggr.host must be a bare domain like moggr.example.com, not \"$moggrHost\"" }
 
 android {
     namespace = "dev.moggr.launcher"

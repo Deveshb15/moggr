@@ -105,3 +105,7 @@ node --test deck/app.test.mjs
 ## Status
 
 This is a personal project, built for one desk and one Moto g40. It runs every day, but expect rough edges outside that setup. [docs/build-log.md](docs/build-log.md) records what was built, why, and what was measured.
+
+## License
+
+[MIT](LICENSE).

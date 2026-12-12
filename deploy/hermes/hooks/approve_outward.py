@@ -8,6 +8,7 @@ Bad input exits 2, which blocks the tool call.
 import json
 import re
 import sys
+from urllib.parse import unquote
 
 # ponytail: a static list. Add a site here after logging Zoro in to it; move it to config if it grows past a handful.
 SIGNED_IN = ("google.com", "x.com", "twitter.com", "reddit.com", "github.com", "vercel.com")
@@ -16,7 +17,12 @@ _SITE = re.compile(r"(?<![a-z0-9.-])(?:[a-z0-9-]+\.)*(" + "|".join(map(re.escape
 # Anything that clicks, types, submits or sends from the page. Matching a harmless click just means one extra "yes".
 _INPUT = re.compile(r"click|fill_input|Input\.|submit\(|requestSubmit|dispatchEvent|execCommand|insertText|press_key|type_text"
                     r"|\b(?:value|innerText|innerHTML|textContent|checked)\s*=(?!=)|fetch\(|XMLHttpRequest|sendBeacon", re.I)
-_NAV = re.compile(r"\b(?:new_tab|goto_url)\s*\(")
+# any call that may load a page: new_tab, goto_url, or a helper we don't know by name
+_NAV = re.compile(r"\b\w*(?:url|tab|open|navigat|goto|visit|redirect|reload)\w*\s*\(", re.I)
+# the only navigation that can skip the gate: one call, a plain https URL literal, nothing built at run time
+_LITERAL_NAV = re.compile(r"""\b(?:new_tab|goto_url)\s*\(\s*(['"])https?://[^'"\s+{}$`\\]+\1\s*\)""")
+# other ways a page can move, so the act may not land on the literal URL
+_JS_NAV = re.compile(r"location|window\.open|\bopen\(|href|history\.|navigate|\.submit\(", re.I)
 _CDP_WRITES = ("Input.", "Runtime.evaluate", "Runtime.callFunctionOn", "DOM.set", "DOM.remove", "DOM.insert")
 
 
@@ -37,13 +43,16 @@ def decide(tool_name, tool_input):
     act = _INPUT.search(code)
     if not act:
         return None
-    site = _SITE.search(code)
+    site = _SITE.search(unquote(unquote(code)))  # %2F-encoded URLs hide the host from the pattern
     if site:
         where = site.group(1).lower()
     else:
-        nav = _NAV.search(code)
-        if nav and nav.start() < act.start():
-            return None  # it opens an unlisted page first, then acts there
+        navs = list(_NAV.finditer(code))
+        lit = _LITERAL_NAV.match(code, navs[0].start()) if len(navs) == 1 else None
+        # ponytail: a server redirect (a link shortener) can still move an unlisted URL onto a signed-in site.
+        # Checking the tab's real URL at click time would close that; this hook only sees the code.
+        if lit and lit.end() <= act.start() and not _JS_NAV.search(code):
+            return None  # it opens one unlisted page first, then acts there
         where = "the current tab (it could be a signed-in site)"
     return _ask(f"Zoro wants to click or type on {where}:\n{code[:400]}")
 

@@ -47,6 +47,16 @@ class BrowserExec(unittest.TestCase):
         # the click lands on whatever tab was open (maybe x.com), not on the unlisted page
         self.assertEqual(exec_('click_at_xy(10, 20); new_tab("https://example.com")')["action"], "approve")
 
+    def test_hidden_or_moving_targets_ask(self):
+        for code in ('goto_url("https://x" + ".com/compose"); click_at_xy(1, 1)',      # built at run time
+                     'u = "https://x.com"; goto_url(u); click_at_xy(1, 1)',
+                     'new_tab("https://example.com"); goto_url("https://ex.org"); click_at_xy(1, 1)',  # second hop
+                     'goto_url("https://example.com/?r=https%3A%2F%2Fx.com%2Fcompose"); click_at_xy(1, 1)',
+                     'goto_url("https://example.com"); js("location.href = atob(s)"); click_at_xy(1, 1)',
+                     'goto_url(f"https://{h}/"); click_at_xy(1, 1)',
+                     'goto_url("https://example.com"); open_url("https://x" + ".com"); click_at_xy(1, 1)'):
+            self.assertEqual(exec_(code)["action"], "approve", code)
+
     def test_subdomains_and_twitter_are_listed(self):
         for url in ("https://old.reddit.com/r/x", "https://twitter.com/home", "https://accounts.google.com/"):
             self.assertEqual(exec_(f'new_tab("{url}"); click_at_xy(1, 1)')["action"], "approve", url)

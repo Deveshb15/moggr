@@ -1,3 +1,4 @@
+# Replace with your domain; Caddy gets the TLS certificate itself.
 moggr.example.com {
 	encode zstd gzip
 	# MCP is for Hermes on loopback only; never expose it publicly.

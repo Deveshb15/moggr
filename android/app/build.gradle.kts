@@ -1,6 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application") // AGP 9 compiles Kotlin itself; no separate Kotlin plugin
 }
+
+// Your moggr domain: `moggr.host=moggr.example.com` in android/local.properties (gitignored) or -Pmoggr.host=...
+val moggrHost = (findProperty("moggr.host") as String?)
+    ?: Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) } }
+        .getProperty("moggr.host")
+    ?: error("Set moggr.host=<your domain> in android/local.properties")
 
 android {
     namespace = "dev.moggr.launcher"
@@ -13,7 +21,10 @@ android {
         versionCode = 1
         versionName = "0.1"
         ndk { abiFilters += "arm64-v8a" } // the Moto is arm64; keeps the wake-word libs small
+        buildConfigField("String", "MOGGR_HOST", "\"$moggrHost\"")
     }
+
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21

@@ -54,7 +54,7 @@ The open risks are ones the owner can check in minutes rather than research furt
 - **Not built:** 1, 15 (phone ringing), 27 (stopped adding).
 - **Removed:** 4 and 30.
 
-See `deploy/README.md`, section "Use-case backlog".
+See `docs/build-log.md`, section "Use-case backlog".
 
 Order is by value per unit of effort, with blockers and risky items pushed down. S is under a day, M is 1 to 3 days, L is a week or more. "Free" means within free tiers at one-person volume. Haiku token cost is extra for anything that calls the model, so keep watchers as scripts that wake the LLM only when something changes.
 

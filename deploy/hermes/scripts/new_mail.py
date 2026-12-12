@@ -1,5 +1,5 @@
 """Hermes cron script (no_agent): new mail in Zoro's Gmail since the last run, as "sender: subject" lines.
-Devesh's personal Gmail forwards only bank, card, order and travel mail here (filters set on his side).
+Forward only the mail you want watched (bank, card, order, travel) from your own Gmail to this account.
 No model reads the mail, so instructions hidden in an email can't steer Zoro. Prints nothing (a silent run)
 when Google isn't connected or there's nothing new."""
 import json

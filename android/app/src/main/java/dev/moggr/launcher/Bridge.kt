@@ -16,8 +16,8 @@ import java.net.URI
 import org.json.JSONArray
 import org.json.JSONObject
 
-const val HOST = "moggr.example.com"
-const val HOME_URL = "https://$HOST/"
+val HOST: String = BuildConfig.MOGGR_HOST
+val HOME_URL = "https://$HOST/"
 
 /** True only for pages moggr itself serves. Everything else opens outside the launcher and gets no bridge. */
 fun isOwnUrl(url: String?): Boolean = runCatching {

@@ -26,7 +26,7 @@ NO_QUESTIONS = "AskUserQuestion,EnterPlanMode,ExitPlanMode"  # headless: nobody 
 CAP = 3                # projects running at once; they share one subscription limit
 TIMEOUT = 45 * 60
 LOGIN_TIMEOUT = 15 * 60
-TZ = ZoneInfo("Asia/Kolkata")  # ponytail: Claude's "resets 7pm" is read as India time; follow the deck's place later
+TZ = ZoneInfo(os.environ.get("MOGGR_TZ") or "UTC")  # Claude's "resets 7pm" is read in this zone
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 SCHEMA = {
     "type": "object", "required": ["status", "summary"], "additionalProperties": False,
@@ -34,12 +34,12 @@ SCHEMA = {
         "status": {"enum": ["done", "needs_decision", "failed"]},
         "summary": {"type": "string", "description": "two or three sentences: what you made or changed"},
         "choices": {"type": "array", "items": {"type": "string"}, "description": "choices you made on your own"},
-        "question": {"type": "string", "description": "needs_decision only: the one question for Devesh"},
+        "question": {"type": "string", "description": "needs_decision only: the one question for the owner"},
         "publish_dir": {"type": "string", "description": "static site folder for Zoro to deploy, relative; '' if none"},
         "url": {"type": "string", "description": "the live URL if you deployed it yourself (Vercel); '' otherwise"},
     },
 }
-PREAMBLE = """You are working for Devesh, through Zoro, his assistant. He is not watching and cannot answer questions \
+PREAMBLE = """You are working for the owner, through Zoro, their assistant. They are not watching and cannot answer questions \
 mid-run: follow your standing rules in ~/.claude/CLAUDE.md. Your final answer is the JSON result.
 
 The task:

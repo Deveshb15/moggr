@@ -3,6 +3,7 @@
 match() only accepts whole utterances of a known shape; anything else (or anything compound) returns None
 and goes to Hermes. A missed match costs a few seconds; a wrong match does the wrong thing, so stay narrow.
 """
+import os
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -19,7 +20,7 @@ APPS = {
 }
 # Cities for "time in X" (the deck's world clocks plus a few common ones).
 ZONES = {
-    "here": "Asia/Kolkata", "bangalore": "Asia/Kolkata", "bengaluru": "Asia/Kolkata", "mumbai": "Asia/Kolkata",
+    "here": os.environ.get("MOGGR_TZ") or "UTC", "bangalore": "Asia/Kolkata", "bengaluru": "Asia/Kolkata", "mumbai": "Asia/Kolkata",
     "india": "Asia/Kolkata", "delhi": "Asia/Kolkata", "new york": "America/New_York", "london": "Europe/London",
     "dubai": "Asia/Dubai", "san francisco": "America/Los_Angeles", "singapore": "Asia/Singapore",
     "tokyo": "Asia/Tokyo",

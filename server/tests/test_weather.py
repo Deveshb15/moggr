@@ -123,3 +123,14 @@ def test_the_location_endpoint_validates_and_leads_the_weather(make_client):
 
 def test_the_location_endpoint_needs_the_deck(make_client):
     assert make_client(paired=False).post("/api/location", json={"lat": 1, "lon": 2}).status_code == 401
+
+
+def test_cities_come_from_moggr_cities(monkeypatch):
+    import importlib
+    from moggr import weather
+    monkeypatch.setenv("MOGGR_CITIES", "London:51.51:-0.13, New York:40.71:-74.01")
+    try:
+        assert importlib.reload(weather).CITIES == [("London", 51.51, -0.13), ("New York", 40.71, -74.01)]
+    finally:
+        monkeypatch.delenv("MOGGR_CITIES")
+        importlib.reload(weather)

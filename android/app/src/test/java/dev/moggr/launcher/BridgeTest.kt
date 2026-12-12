@@ -8,12 +8,12 @@ import org.junit.Test
 class BridgeTest {
     @Test
     fun onlyMoggrsOwnHttpsOriginIsTrusted() {
-        assertTrue(isOwnUrl("https://moggr.example.com/"))
-        assertTrue(isOwnUrl("https://moggr.example.com/#/music"))
-        assertFalse(isOwnUrl("http://moggr.example.com/"))
-        assertFalse(isOwnUrl("https://moggr.example.com.evil.com/"))
-        assertFalse(isOwnUrl("https://evil.com/?next=moggr.example.com"))
-        assertFalse(isOwnUrl("https://moggr.example.com:8443/"))
+        assertTrue(isOwnUrl("https://$HOST/"))
+        assertTrue(isOwnUrl("https://$HOST/#/music"))
+        assertFalse(isOwnUrl("http://$HOST/"))
+        assertFalse(isOwnUrl("https://$HOST.evil.com/"))
+        assertFalse(isOwnUrl("https://evil.com/?next=$HOST"))
+        assertFalse(isOwnUrl("https://$HOST:8443/"))
         assertFalse(isOwnUrl("file:///android_asset/offline.html"))
         assertFalse(isOwnUrl("not a url"))
         assertFalse(isOwnUrl(null))

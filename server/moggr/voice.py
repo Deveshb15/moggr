@@ -4,6 +4,7 @@ Models load lazily (or via warm() at startup) so tests and the rest of the app n
 """
 import io
 import logging
+import os
 import re
 import threading
 import time
@@ -16,9 +17,9 @@ CHUNK = 160       # characters per synthesized piece; Kokoro runs ~2.4x real tim
 # Biases Whisper toward the names it hears most here (otherwise "Zoro" comes out as "Zorro").
 VOCAB = "Zoro, Spotify, lo-fi, Mumbai, Bangalore."
 KEYWORDS = ["Zoro", "Spotify", "lo-fi", "Mumbai", "Bangalore", "Bengaluru", "focus", "AQI", "Hermes"]
-# Context for gpt-transcribe: who is speaking and about what, so Indian English and desk words come out right.
-STT_PROMPT = ("Devesh in Bengaluru talking to the desk assistant Zoro. Indian English, sometimes Hinglish. "
-              "Topics: music, cricket, AQI, weather, meetings, reminders, notes.")
+# Context for gpt-transcribe: who is speaking and about what, so their accent and desk words come out right.
+STT_PROMPT = os.environ.get("MOGGR_STT_PROMPT") or ("Someone talking to the desk assistant Zoro. "
+                                                    "Topics: music, cricket, AQI, weather, meetings, reminders, notes.")
 HINT_WORDS = set(re.findall(r"[a-z]+", " ".join(KEYWORDS).lower() + " " + VOCAB.lower()))
 OPENAI_STT = "https://api.openai.com/v1/audio/transcriptions"
 
@@ -55,7 +56,7 @@ def speakable(text: str) -> str:
 
 
 # Chat-window habits that don't belong in a spoken answer: a greeting or opener at the start, an offer or sign-off.
-FILLER_START = re.compile(r"^(?:(?:hey|hi|hello)(?: there)?(?: devesh)?[,!.]\s+|devesh,\s+|(?:sure|okay|ok|alright|got it|"
+FILLER_START = re.compile(r"^(?:(?:hey|hi|hello)(?: there)?(?: \w+)?[,!.]\s+|(?:sure|okay|ok|alright|got it|"
                           r"great question|of course|absolutely|let me check(?: that)?)[!.,]\s*)", re.I)
 OFFER = re.compile(r"^(?:anything else\??|is there anything else\b.*|let me know if\b.*|want me to (?:do|help with) anything "
                    r"else\b.*|(?:how|what) (?:else )?can i (?:help|do for you)\b.*|need anything else\??|(?:have a (?:great|good|nice) (?:day|night|evening)|take care|bye|goodbye)\b.*)$", re.I)

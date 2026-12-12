@@ -1,5 +1,6 @@
 """MCP server Hermes connects to (registered as `moggr`, so tools appear as mcp_moggr_*)."""
 import asyncio
+import os
 import time
 import uuid
 from pathlib import Path
@@ -174,12 +175,12 @@ def build(spotify: Spotify, weather: Weather, hub: Hub, pages: Pages | None = No
 
     @mcp.tool()
     async def todays_meetings() -> dict:
-        """Devesh's meetings for the next 12 hours (title, or "Busy" when only free/busy is shared; start in IST).
+        """Devesh's meetings for the next 12 hours (title, or "Busy" when only free/busy is shared; start in your time zone).
         connected=false means Google Calendar isn't connected yet: say so instead of guessing."""
         if meetings is None or "upcoming" not in meetings:
             return {"connected": False, "meetings": []}
-        ist = ZoneInfo("Asia/Kolkata")
-        return {"connected": True, "meetings": [{"title": e["title"], "start": e["start"].astimezone(ist).strftime("%a %-I:%M %p")}
+        tz = ZoneInfo(os.environ.get("MOGGR_TZ") or "UTC")
+        return {"connected": True, "meetings": [{"title": e["title"], "start": e["start"].astimezone(tz).strftime("%a %-I:%M %p")}
                                                 for e in meetings["upcoming"]]}
 
     @mcp.tool()

@@ -9,6 +9,7 @@ after the reset (twice at most); an unanswered question gets one reminder. Login
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -25,7 +26,7 @@ REKICK = 60               # a queued job not started yet: touch kick again (one 
 REMIND_AFTER = 2 * 3600   # an unanswered question: one reminder after this long
 LIMIT_RETRIES = 2         # usage-limit stops resumed on their own before giving up
 LOGIN_WAIT = 15 * 60      # a login job older than this is over, whatever it says
-TZ = ZoneInfo("Asia/Kolkata")  # ponytail: quiet hours in India time; follow the deck's place when the server does
+TZ = ZoneInfo(os.environ.get("MOGGR_TZ") or "UTC")  # quiet hours; ponytail: follow the deck's place when the server does
 SERVICES = {"github": "GitHub", "vercel": "Vercel"}
 LOGIN_PAGE = {"github": re.compile(r"https://github\.com/login/device"),  # coder writes login.json: only real pages
               "vercel": re.compile(r"https://vercel\.com/oauth/device\?user_code=[A-Z0-9-]+")}
@@ -124,7 +125,7 @@ class Code:
             return "error: a project name and an instruction are required"
         p = self.projects.get(slug)
         if p and p["state"] in ("queued", "running"):
-            return f"{p['title']}: still working on it, I'll tell Devesh when it's done"
+            return f"{p['title']}: still working on it, I'll let you know when it's done"
         p = p or {"title": " ".join(project.split())[:60], "session": str(uuid.uuid4()), "url": ""}
         if p.get("state") != "paused":
             p["limit_tries"] = 0  # a fresh ask, not the limit's own resume
@@ -185,7 +186,7 @@ class Code:
                 if not LOGIN_PAGE[service].fullmatch(got["url"]) or not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}", got["code"]):
                     return f"error: the {SERVICES[service]} login gave an unexpected page; not using it"
                 return (f"open {got['url']} in your browser and enter the code {got['code']}, then approve "
-                        f"{SERVICES[service]} access. I'll tell Devesh when it's connected.")
+                        f"{SERVICES[service]} access. I'll let you know when it's connected.")
             except (OSError, ValueError, KeyError, TypeError):
                 pass
             if (d / "result.json").exists() or time.monotonic() > end:

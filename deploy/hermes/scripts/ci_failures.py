@@ -1,4 +1,4 @@
-"""Hermes cron script (no_agent): GitHub Actions runs that failed since the last check, on Devesh's public repos.
+"""Hermes cron script (no_agent): GitHub Actions runs that failed since the last check, on GITHUB_OWNER's public repos.
 Uses the public API without a token (60 calls an hour; about 11 a run), so no GitHub credential lives on the droplet.
 Private repos need a token and aren't covered. Prints nothing (a silent run) when there's nothing new."""
 import json
@@ -8,7 +8,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-OWNER = "Deveshb15"
+OWNER = os.environ.get("GITHUB_OWNER") or sys.exit("set GITHUB_OWNER to your GitHub user or org")
 home = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 seen_file = home / "scripts/.ci_failures_seen.json"
 

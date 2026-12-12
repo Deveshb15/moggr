@@ -20,7 +20,7 @@
     <div class="s"><span class="dot"></span>Reconnecting to moggr…</div>
   </div>
   <script>
-    const HOME = "https://moggr.example.com/";
+    const HOME = decodeURIComponent(location.hash.slice(1)); // HomeActivity passes its HOME_URL
     const tick = () => (document.getElementById("t").textContent =
       new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }));
     // Minutes only: wake once a minute, on the minute.

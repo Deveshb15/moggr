@@ -60,6 +60,8 @@ PUBLIC = {"/health", "/pair", "/manifest.webmanifest", "/sw.js", "/icon-192.png"
 
 def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None, voice: Voice | None = None) -> FastAPI:
     env = env or os.environ
+    owner = env.get("MOGGR_OWNER") or "User"  # how turns are labelled for Hermes's memory
+    tz = ZoneInfo(env.get("MOGGR_TZ") or "UTC")
     data = Path(env.get("MOGGR_DATA", "data"))
     data.mkdir(parents=True, exist_ok=True)
     deck = Path(env.get("MOGGR_DECK", Path(__file__).resolve().parents[2] / "deck"))
@@ -110,7 +112,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     unclear = {"streak": 0}  # "Sorry?" once; a second unclear turn in a row ends the conversation quietly
 
     def remember(said: str, answered: str):
-        journal.add(f"Devesh: {said} | Desk: {answered}")
+        journal.add(f"{owner}: {said} | Desk: {answered}")
     tasks: set[asyncio.Task] = set()
     early: dict[str, tuple[float, asyncio.Future]] = {}  # text -> its synthesis, started when the "say" went out
     ack_pieces = {p for a in ACKS for p in (lambda s: s.feed(a + " ") + s.flush())(Sentences())}  # as a reply's opener
@@ -135,7 +137,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
     def voice_log(turn: str, **fields):
         """One line per voice turn (what Zoro heard, how it was handled, what it said, timings), for reviewing."""
         # ponytail: a JSONL file per day, never pruned (text only, ~100 KB a day of talk); prune if it grows.
-        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        now = datetime.now(tz)
         try:
             (data / "voice").mkdir(exist_ok=True)
             with open(data / "voice" / f"{now:%Y-%m-%d}.jsonl", "a") as f:
@@ -184,7 +186,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         mcp_tools.notify(hub, title, body, present_only=True)
 
     def meeting_soon(event: dict):
-        at = event["start"].astimezone(ZoneInfo("Asia/Kolkata")).strftime("%-I:%M %p")
+        at = event["start"].astimezone(tz).strftime("%-I:%M %p")
         mcp_tools.notify(hub, "Meeting in 5 minutes", f"{event['title']} at {at}.")
         if env.get("MOGGR_TELEGRAM_TO"):
             background(run_cmd([env.get("MOGGR_HERMES_BIN", "hermes"), "send", "--to", env["MOGGR_TELEGRAM_TO"],
@@ -235,7 +237,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
         reply = ""
         try:
             # Hermes has no clock of its own; the desk's local time makes "in 20 minutes" or "what day is it" work.
-            stamp = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%a %d %b %Y, %-I:%M %p IST")
+            stamp = datetime.now(tz).strftime("%a %d %b %Y, %-I:%M %p %Z")
             sent = journal.pending(PENDING_MAX)
             earlier = ("[Earlier on the desk, answered without you; treat it as part of this conversation:\n"
                        + "\n".join(line for _, line in sent) + "]\n") if sent else ""
@@ -409,7 +411,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                                **({"action": res["action"]} if res.get("action") else {}))
                     log.info("voice turn=%s done=%dms", turn, ms())
                     voice_log(turn, heard=text, lane="fast", kind=res.get("kind"), said=res.get("say", ""), ms=ms())
-                    recent.append(f"Devesh: {text} | Zoro: {res.get('say') or 'done'}")
+                    recent.append(f"{owner}: {text} | Zoro: {res.get('say') or 'done'}")
                     return
                 # Code decides first; the fast model only sees what code can't place (see router.py).
                 ack = ""
@@ -446,14 +448,14 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                         hub.publish("transcript.user", text=text)
                         hub.publish("transcript.done", text=reply)
                         remember(text, reply)
-                        recent.append(f"Devesh: {text} | Zoro: {reply}")
+                        recent.append(f"{owner}: {text} | Zoro: {reply}")
                         yield line(type="done", reply=reply, end=False)
                         voice_log(turn, heard=text, lane="self", category=route[1], said=reply, ms=ms())
                         return
                     ack = router.ACKS[route[1]]
                     if ack:
                         yield say(ack)  # pre-synthesized: plays at once while Hermes works
-                current = (f"[This needs current information. Today is {datetime.now(ZoneInfo('Asia/Kolkata')):%A %d %B %Y}. "
+                current = (f"[This needs current information. Today is {datetime.now(tz):%A %d %B %Y}. "
                            "Search for today's or the most recent results (put the date in the query), use the newest "
                            "result, and if it isn't from today, say its date.]") if ack and route[1] in ("news", "score", "search") else ""
                 hints = [h for h in (hint, VOICE_RULES, current,
@@ -477,7 +479,7 @@ def create_app(env: dict | None = None, client: httpx.AsyncClient | None = None,
                     yield say("More on screen.")
                 yield line(type="done", reply=reply, end=False)
                 log.info("voice turn=%s done=%dms", turn, ms())
-                recent.append(f"Devesh: {text} | Zoro: {reply[:200]}")
+                recent.append(f"{owner}: {text} | Zoro: {reply[:200]}")
                 voice_log(turn, heard="What's this? (photo)" if image else text, lane="hermes", ack=ack, said=reply,
                           first_text_ms=first, ms=ms())
         except GeneratorExit:  # you interrupted: nobody will fetch the rest

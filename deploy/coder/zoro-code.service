@@ -1,5 +1,5 @@
 # Zoro's code jobs: one Claude Code run per queued job, as user coder (no Hermes or moggr secrets).
-# Started by zoro-code.path when moggr touches /srv/zoro/spool/kick. Install: see deploy/README.md "Claude Code".
+# Started by zoro-code.path when moggr touches /srv/zoro/spool/kick. Install: see deploy/README.md, step 9.
 [Unit]
 Description=Zoro code jobs (Claude Code as coder)
 
@@ -9,6 +9,8 @@ User=coder
 Group=zoro
 UMask=0027
 Environment=HOME=/home/coder
+# your time zone, for reading Claude's "resets 7pm"
+Environment=MOGGR_TZ=UTC
 Environment=PATH=/home/coder/.local/bin:/opt/node/bin:/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=/home/coder
 ExecStart=/usr/bin/python3 /opt/zoro/run.py

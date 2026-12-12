@@ -25,7 +25,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.window.OnBackInvokedDispatcher
 
-const val OFFLINE_URL = "file:///android_asset/offline.html"
+val OFFLINE_URL = "file:///android_asset/offline.html#$HOME_URL" // the page reads home from its hash
 /** Whether moggr holds the screen on, and the window brightness override (-1 = the phone's own setting). */
 data class Screen(val keepOn: Boolean, val brightness: Float)
 

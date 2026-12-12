@@ -1,5 +1,6 @@
 """Tests for run.py. Run: python3 -m unittest discover -s deploy/coder"""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+os.environ.setdefault("MOGGR_TZ", "Asia/Kolkata")  # the tests' times are India time
 import run  # noqa: E402
 
 S = str(uuid.uuid4())

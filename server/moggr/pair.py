@@ -8,4 +8,4 @@ if __name__ == "__main__":
     data = Path(os.environ.get("MOGGR_DATA", "data"))
     data.mkdir(parents=True, exist_ok=True)
     code = Auth(os.environ["MOGGR_SECRET"], data).new_code()
-    print(f"{os.environ.get('MOGGR_PUBLIC_URL', 'https://moggr.example.com')}/pair?code={code}")
+    print(f"{os.environ.get('MOGGR_PUBLIC_URL', 'http://localhost:8000')}/pair?code={code}")

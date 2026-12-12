@@ -1,12 +1,15 @@
 """Current weather for where the deck is, plus a few fixed cities, from Open-Meteo (no API key), cached."""
 import json
 import math
+import os
 import time
 from pathlib import Path
 
 import httpx
 
-CITIES = [("Bangalore", 12.97, 77.59), ("Mumbai", 19.08, 72.88)]
+# MOGGR_CITIES="Name:lat:lon,Name:lat:lon"
+CITIES = [(n.strip(), float(lat), float(lon)) for n, lat, lon in (c.rsplit(":", 2) for c in os.environ.get(
+    "MOGGR_CITIES", "Bangalore:12.97:77.59,Mumbai:19.08:72.88").split(",") if c.strip())]
 NEAR_KM = 30  # the phone this close to a fixed city: that city's row uses the phone's spot, under the city's name
 TTL = 600
 URL = "https://api.open-meteo.com/v1/forecast"

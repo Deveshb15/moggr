@@ -1,4 +1,4 @@
-# Overrides applied to ~/.hermes/config.yaml on hermes-desk (rest is Hermes defaults).
+# Overrides for ~/.hermes/config.yaml (the rest is Hermes defaults).
 # Applied with `hermes config set`, except fallback_providers (appended as YAML).
 model:
   provider: anthropic
@@ -45,9 +45,19 @@ hooks:
       fail_closed: true                          # a crashed gate blocks, never allows
 
 # ~/.hermes/.env (0600, never committed):
-#   ANTHROPIC_API_KEY=...   # "Devesh" Console org (auto-reload off)
+#   ANTHROPIC_API_KEY=...
 #   DEEPSEEK_API_KEY=...
 #   API_SERVER_ENABLED=true
 #   API_SERVER_HOST=127.0.0.1
 #   API_SERVER_PORT=8642
 #   API_SERVER_KEY=...      # openssl rand -hex 24
+
+# moggr's tools (deck, weather, notes, Spotify, pages, code jobs) for Zoro. Same token as MOGGR_MCP_TOKEN in moggr's .env.
+mcp_servers:
+  moggr:
+    url: "http://127.0.0.1:8000/mcp/"
+    headers:
+      Authorization: "Bearer <MOGGR_MCP_TOKEN>"
+    tools:
+      prompts: false
+      resources: false
